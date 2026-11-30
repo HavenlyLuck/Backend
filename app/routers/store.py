@@ -17,6 +17,8 @@ from app.crud import store as store_crud
 from app.crud import point as point_crud
 from app.crud import inventory as inventory_crud
 from app.crud import raffle as raffle_crud
+from app.crud import gallery as gallery_crud
+from app.schemas.gallery import GalleryOrderRequest
 
 router = APIRouter()
 
@@ -148,6 +150,41 @@ def get_store_product(
         if viewer:
             response.bought_this_week = store_crud.tickets_bought_this_week(db, viewer.user_id)
     return response
+
+
+# ── 사진 관리 (관리자) — 대표 사진 바꾸기, 상세 사진 올리기 · 순서 바꾸기 · 빼기 (app/crud/gallery.py)
+def _store_for_edit(db: Session, store_product_id: int):
+    product = store_crud.get_store_product(db, store_product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다")
+    return product
+
+
+@router.put("/{store_product_id}/image", response_model=StoreProductResponse)
+def replace_store_image(store_product_id: int, image: UploadFile = File(...), db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    product = _store_for_edit(db, store_product_id)
+    gallery_crud.replace_main_image(product, image, folder="store_products")
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@router.post("/{store_product_id}/gallery", response_model=StoreProductResponse)
+def add_store_gallery(store_product_id: int, images: list[UploadFile] = File(...), db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    product = _store_for_edit(db, store_product_id)
+    gallery_crud.add_images(product, images, folder="store_products")
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+@router.put("/{store_product_id}/gallery", response_model=StoreProductResponse)
+def set_store_gallery(store_product_id: int, body: GalleryOrderRequest, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    product = _store_for_edit(db, store_product_id)
+    gallery_crud.set_order(product, body.urls)
+    db.commit()
+    db.refresh(product)
+    return product
 
 
 # 보관함 쌀 응모권으로 응모 전환 모금에 참여 — 결제 없이 응모권을 이 상품의 모금 응모권으로 쓴다.

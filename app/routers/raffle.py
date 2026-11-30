@@ -16,6 +16,9 @@ from app.services.cloudinary import upload_image
 from app.crud import raffle as raffle_crud
 from app.crud import payment as payment_crud
 from app.crud import inventory as inventory_crud
+from app.crud import store as store_crud
+from app.crud import gallery as gallery_crud
+from app.schemas.gallery import GalleryOrderRequest
 
 router = APIRouter()
 
@@ -103,9 +106,50 @@ def get_raffle_product(raffle_product_id: int, db: Session = Depends(get_db)):
     product = raffle_crud.get_raffle_product(db, raffle_product_id)
     if not product:
         raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다")
-    product.sold_slots = raffle_crud.get_sold_ticket_count(db, raffle_product_id)
+    return _raffle_detail(db, product)
+
+
+def _raffle_detail(db: Session, product) -> RaffleProductResponse:
+    product.sold_slots = raffle_crud.get_sold_ticket_count(db, product.raffle_product_id)
     raffle_crud.attach_winner_nicknames(db, [product])
+    response = RaffleProductResponse.model_validate(product)
+    # 상점 상품에서 열린 전환 모금 응모는 자기 상세 사진이 없으면 그 상점 상품의 사진을 보여 준다
+    if not response.gallery_urls and product.funding_store_product_id:
+        store_product = store_crud.get_store_product(db, product.funding_store_product_id, include_deleted=True)
+        response.gallery_urls = gallery_crud.gallery_of(store_product) if store_product else []
+    return response
+
+
+# ── 사진 관리 (관리자) — 대표 사진 바꾸기, 상세 사진 올리기 · 순서 바꾸기 · 빼기 (app/crud/gallery.py)
+def _raffle_for_edit(db: Session, raffle_product_id: int):
+    product = raffle_crud.get_raffle_product(db, raffle_product_id)
+    if not product:
+        raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다")
     return product
+
+
+@router.put("/{raffle_product_id}/image", response_model=RaffleProductResponse)
+def replace_raffle_image(raffle_product_id: int, image: UploadFile = File(...), db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    product = _raffle_for_edit(db, raffle_product_id)
+    gallery_crud.replace_main_image(product, image, folder="raffle_products")
+    db.commit()
+    return _raffle_detail(db, product)
+
+
+@router.post("/{raffle_product_id}/gallery", response_model=RaffleProductResponse)
+def add_raffle_gallery(raffle_product_id: int, images: list[UploadFile] = File(...), db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    product = _raffle_for_edit(db, raffle_product_id)
+    gallery_crud.add_images(product, images, folder="raffle_products")
+    db.commit()
+    return _raffle_detail(db, product)
+
+
+@router.put("/{raffle_product_id}/gallery", response_model=RaffleProductResponse)
+def set_raffle_gallery(raffle_product_id: int, body: GalleryOrderRequest, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
+    product = _raffle_for_edit(db, raffle_product_id)
+    gallery_crud.set_order(product, body.urls)
+    db.commit()
+    return _raffle_detail(db, product)
 
 
 # 응모 참여(응모권 결제)는 /payments 에서 처리한다 (app/routers/payment.py)

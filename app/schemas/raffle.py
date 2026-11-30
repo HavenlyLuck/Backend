@@ -1,4 +1,4 @@
-from pydantic import BaseModel, computed_field
+from pydantic import BaseModel, field_validator, computed_field
 from datetime import datetime, timezone
 from typing import Optional, Literal
 
@@ -11,6 +11,7 @@ class RaffleProductResponse(BaseModel):
     total_slots: int
     sold_slots: int = 0
     image_url: Optional[str] = None
+    gallery_urls: list[str] = []   # 상세 사진 (대표 사진 제외)
     status: Literal["funding", "open", "completed", "cancelled"]
     starts_at: datetime
     ends_at: datetime
@@ -30,6 +31,11 @@ class RaffleProductResponse(BaseModel):
 
     class Config:
         from_attributes = True
+
+    @field_validator("gallery_urls", mode="before")
+    @classmethod
+    def _gallery_none(cls, v):
+        return v or []
 
     @computed_field
     @property

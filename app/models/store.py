@@ -1,4 +1,4 @@
-from sqlalchemy import Boolean, Column, Integer, String, Text, DateTime, Enum, ForeignKey
+from sqlalchemy import JSON, Boolean, Column, Integer, String, Text, DateTime, Enum, ForeignKey
 from sqlalchemy.sql import func
 from app.database import Base
 
@@ -14,6 +14,7 @@ class StoreProduct(Base):
     price             = Column(Integer, nullable=False)
     stock             = Column(Integer, nullable=False)
     image_url         = Column(String(500), nullable=True)
+    gallery_urls         = Column(JSON, nullable=True)   # 상세 사진 주소 목록 ("사진 더 보기", 대표 사진 다음 순서) — app/crud/gallery.py
     # 응모 전환 막기 — 랜덤 상품처럼 응모로 돌리면 안 되는 결제 상점 상품 (상세에 "응모 전환" 칸이 안 보이고, 새 모금도 열리지 않는다)
     funding_disabled  = Column(Boolean, nullable=False, default=False, server_default="0")
     # 판매 방식 — limited(한정): 올린 개수만큼 팔고 다 팔리면 매진, regular(일반): 개수 없이 계속 판다(재고 확인·차감 안 함)
