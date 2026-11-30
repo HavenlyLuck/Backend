@@ -12,7 +12,7 @@ class RaffleProduct(Base):
     ticket_price         = Column(Integer, nullable=False)   # 응모권 1장당 가격(원)
     total_slots          = Column(Integer, nullable=False)
     image_url            = Column(String(500), nullable=True)
-    gallery_urls         = Column(JSON, nullable=True)   # 상세 사진 주소 목록 ("사진 더 보기", 대표 사진 다음 순서) — app/crud/gallery.py
+    gallery_urls         = Column(JSON, nullable=True)   # 상세 사진 주소 목록 ("상품 상세보기"에 나오는 순서) — app/crud/gallery.py
     # funding: 상점 상품의 응모 전환 모금 중 (응모권 1/3이 팔리면 open으로 전환, ends_at = 모금 마감)
     status               = Column(Enum("funding", "open", "completed", "cancelled", name="raffle_status"), nullable=False, default="open", server_default="open")
     starts_at            = Column(DateTime, nullable=False)
