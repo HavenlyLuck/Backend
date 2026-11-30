@@ -1,4 +1,4 @@
-# 상품 상세 사진 (응모 상품 · 상점 상품 공통) — 대표 사진(image_url) 말고 "사진 더 보기"에 나오는 사진들.
+# 상품 상세 사진 (응모 상품 · 상점 상품 공통) — 대표 사진(image_url) 말고 "상품 상세보기"에 나오는 사진들.
 # gallery_urls(JSON 리스트)에 순서대로 둔다. 빼거나 바꾼 사진 파일은 Cloudinary에서 지우지 않는다
 # (상점 상품에서 열린 전환 모금 응모가 같은 주소를 같이 쓰고 있을 수 있어서)
 from fastapi import HTTPException, UploadFile

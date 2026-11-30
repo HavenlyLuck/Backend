@@ -16,6 +16,7 @@ from app.schemas.kuji import (
 from app.services.cloudinary import upload_image
 from app.crud import kuji as kuji_crud
 from app.crud import inventory as inventory_crud
+from app.crud import gallery as gallery_crud
 
 router = APIRouter()
 
@@ -145,6 +146,24 @@ def close_kuji_set(kuji_set_id: int, db: Session = Depends(get_db), admin: User 
         db.rollback()
         raise HTTPException(status_code=400, detail="판매 중인 쿠지만 종료할 수 있습니다")
     kuji.status = "closed"
+    db.commit()
+    db.refresh(kuji)
+    return kuji
+
+
+# 쿠지 대표 사진(목록 카드 · 상세 배너) 바꾸기 (관리자) — 끝난 쿠지도 상세는 남아 있어 언제든 바꿀 수 있다.
+# 예전 사진 파일은 Cloudinary에서 지우지 않는다
+@router.put("/{kuji_set_id}/image", response_model=KujiSetAdminResponse)
+def replace_kuji_image(
+    kuji_set_id: int,
+    image: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    kuji = kuji_crud.get_kuji_set(db, kuji_set_id)
+    if not kuji:
+        raise HTTPException(status_code=404, detail="쿠지를 찾을 수 없습니다")
+    gallery_crud.replace_main_image(kuji, image, folder="kuji_sets")
     db.commit()
     db.refresh(kuji)
     return kuji
