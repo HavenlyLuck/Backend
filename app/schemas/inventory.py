@@ -38,6 +38,7 @@ class InventoryItemResponse(BaseModel):
     available: int
     avg_unit_cost: int
     last_received_at: Optional[date] = None
+    posted_in: list[str] = []   # 목록에서만: 지금 판매 중인 곳 ("응모", "상점(일반)", "상점(쌀포인트)", "쿠지") — 비면 아무 데도 안 올라감
 
 
 class InventoryItemDetailResponse(InventoryItemResponse):

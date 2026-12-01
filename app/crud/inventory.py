@@ -209,7 +209,74 @@ def check_catalog_items(db: Session, item_ids) -> None:
 
 def get_items(db: Session) -> list[dict]:
     items = db.query(InventoryItem).filter(InventoryItem.deleted_at.is_(None)).order_by(InventoryItem.created_at.desc(), InventoryItem.item_id.desc()).all()
-    return _summaries(db, items)
+    summaries = _summaries(db, items)
+    posted = get_posted_places(db, [i.item_id for i in items])
+    for s in summaries:
+        s["posted_in"] = posted.get(s["item_id"], [])
+    return summaries
+
+
+# 등록 상품이 지금 판매 중인 곳 — 관리자 상품 목록에서 "올라가 있는 상품"과 "아무 데도 안 올라간 상품"을 구분한다.
+# 판매 중: 응모 open · 상점(삭제 안 됨, 남은 수량이 있거나 일반 판매거나 응모 전환 모금 중) · 쿠지 open.
+# 등록 상품 연결(catalog_item_id)과 재고 묶기(inventory_links) 둘 다 본다. 반환: {item_id: ["응모", "상점(일반)", ...]}
+POSTED_ORDER = ("응모", "상점(일반)", "상점(쌀포인트)", "쿠지")
+
+
+def get_posted_places(db: Session, item_ids: list[int]) -> dict[int, list[str]]:
+    if not item_ids:
+        return {}
+    places: dict[int, set[str]] = defaultdict(set)
+
+    live_raffle_ids = {
+        rid: cid for rid, cid in db.query(RaffleProduct.raffle_product_id, RaffleProduct.catalog_item_id)
+        .filter(RaffleProduct.status == "open")
+    }
+    funding_store_ids = {
+        sid for (sid,) in db.query(RaffleProduct.funding_store_product_id)
+        .filter(RaffleProduct.status == "funding", RaffleProduct.funding_store_product_id.isnot(None))
+    }
+    live_store = {
+        s.store_product_id: (s.catalog_item_id, "상점(일반)" if s.pay_type == "cash" else "상점(쌀포인트)")
+        for s in db.query(StoreProduct.store_product_id, StoreProduct.catalog_item_id, StoreProduct.pay_type,
+                          StoreProduct.stock, StoreProduct.sale_mode)
+        .filter(StoreProduct.deleted_at.is_(None))
+        if s.stock > 0 or s.sale_mode == "regular" or s.store_product_id in funding_store_ids
+    }
+    live_kuji_ids = {
+        kid for (kid,) in db.query(KujiSet.kuji_set_id).filter(KujiSet.status == "open")
+    }
+
+    wanted = set(item_ids)
+    for cid in live_raffle_ids.values():
+        if cid in wanted:
+            places[cid].add("응모")
+    for cid, label in live_store.values():
+        if cid in wanted:
+            places[cid].add(label)
+    if live_kuji_ids:
+        for (cid,) in db.query(KujiSet.last_one_catalog_item_id).filter(KujiSet.kuji_set_id.in_(live_kuji_ids)):
+            if cid in wanted:
+                places[cid].add("쿠지")
+        prize_sets: dict[int, int] = {}
+        for pid, sid, cid in db.query(KujiPrize.kuji_prize_id, KujiPrize.kuji_set_id, KujiPrize.catalog_item_id) \
+                .filter(KujiPrize.kuji_set_id.in_(live_kuji_ids)):
+            prize_sets[pid] = sid
+            if cid in wanted:
+                places[cid].add("쿠지")
+    else:
+        prize_sets = {}
+
+    # 재고를 묶어 올린 상품 (예전 방식)
+    for item_id, ptype, pid in db.query(InventoryLink.item_id, InventoryLink.product_type, InventoryLink.product_id) \
+            .filter(InventoryLink.item_id.in_(wanted)):
+        if ptype == "raffle" and pid in live_raffle_ids:
+            places[item_id].add("응모")
+        elif ptype == "store" and pid in live_store:
+            places[item_id].add(live_store[pid][1])
+        elif (ptype == "kuji_prize" and pid in prize_sets) or (ptype == "kuji_last_one" and pid in live_kuji_ids):
+            places[item_id].add("쿠지")
+
+    return {cid: [p for p in POSTED_ORDER if p in s] for cid, s in places.items()}
 
 
 def get_item_detail(db: Session, item_id: int) -> Optional[dict]:
