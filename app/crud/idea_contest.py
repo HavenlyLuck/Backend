@@ -13,8 +13,10 @@ from sqlalchemy.orm import Session
 from app.models.free_ticket import FreeTicket
 from app.models.idea_contest import IdeaContestEntry, IdeaContestLike, IdeaContestWeek
 from app.models.user import User
+from app.crud import alimtalk as alimtalk_crud
 
 PRIZES: dict[int, int] = {1: 10, 2: 7, 3: 5}   # 등수 → 쌀 응모권 장수
+CONTENT_NAME = "천운 아바타 아이디어 공모전"    # 콘텐츠 당첨 안내 알림톡의 #{콘텐츠명}
 # 아바타 분류 — 프론트 아바타 꾸미기 분류(lib/avatar/shopItems.ts의 WEAR_SLOTS)와 같은 값
 CATEGORIES = ("hairItem", "top", "bottom", "hat", "shoes", "held", "back", "aura", "background")
 MAX_ENTRIES_PER_WEEK = 1                       # 한 사람이 한 주에 올릴 수 있는 응모작 수
@@ -213,6 +215,11 @@ def award_week(db: Session, week_start: date, entry_ids: list[int], admin_id: in
     for rank, e in enumerate(picked, start=1):
         e.rank = rank
         db.add_all(FreeTicket(user_id=e.user_id, kind="idea_contest", created_at=now) for _ in range(PRIZES[rank]))
+        # 수상자에게 콘텐츠 당첨 안내 알림톡 (시상과 같은 트랜잭션 — 시상이 롤백되면 알림도 사라진다)
+        alimtalk_crud.enqueue_content_won(
+            db, e.user_id, f"content_won:idea:{e.entry_id}",
+            CONTENT_NAME, f"{rank}등 쌀 응모권 {PRIZES[rank]}장",
+        )
     db.commit()
 
 

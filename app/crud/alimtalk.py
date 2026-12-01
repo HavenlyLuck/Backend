@@ -80,6 +80,31 @@ def enqueue_raffle_sold_out(db: Session, product: RaffleProduct, draw_at: Option
         })
 
 
+# 응모 80% 달성 — 이번 응모로 응모권이 80% 이상 팔리면(아직 매진 전) 그때까지의 응모자 모두에게 한 번.
+# totals: [(user_id, 그 사람의 응모권 수)]
+def enqueue_raffle_almost(db: Session, product: RaffleProduct, sold: int, totals: list[tuple[int, int]]) -> None:
+    ends_text = product.ends_at.replace(tzinfo=timezone.utc).astimezone(KST).strftime("%Y.%m.%d %H:%M")
+    for user_id, tickets in totals:
+        _enqueue(db, "raffle_almost", user_id, f"raffle_almost:{product.raffle_product_id}:{user_id}", {
+            "product_name": product.product_name,
+            "ticket_count": int(tickets),
+            "sold": int(sold),
+            "total": int(product.total_slots),
+            "percent": int(sold) * 100 // product.total_slots,
+            "ends_at": ends_text,
+        })
+
+
+# 콘텐츠 당첨 안내 — 컨텐츠(아바타 아이디어 공모전 등)에서 수상한 사람에게. 상품은 보관함에 들어가 있다.
+#   content_name: 컨텐츠 이름 (예: 천운 아바타 아이디어 공모전), prize: 당첨 상품 (예: 1등 쌀 응모권 10장)
+#   dedup_key   : 같은 수상을 두 번 보내지 않게 — 예: content_won:idea:응모작ID
+def enqueue_content_won(db: Session, user_id: int, dedup_key: str, content_name: str, prize: str) -> None:
+    _enqueue(db, "content_won", user_id, dedup_key, {
+        "content_name": content_name,
+        "product_name": prize,
+    })
+
+
 # 응모 실패(자동 취소) — 기간 안에 매진되지 못해 자동 취소되면, 그때 남아 있던 응모자에게 환불 내역과 함께.
 # _cancel_raffle 전에 부른다 (응모 기록으로 카드 결제 금액과 쌀 응모권 장수를 센다)
 def enqueue_raffle_failed(db: Session, product: RaffleProduct) -> None:

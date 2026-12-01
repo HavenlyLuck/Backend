@@ -72,6 +72,20 @@ def get_store_products(db: Session, pay_type: Optional[str] = None, include_sold
     return query.order_by(StoreProduct.created_at.desc()).all()
 
 
+# 응모 전환 모금이 진행 중인 상점 상품 id들 — 상점 목록 카드의 "응모 전환 진행중" 배지용 (쿼리 한 번)
+def get_funding_store_product_ids(db: Session, store_product_ids: list[int]) -> set[int]:
+    if not store_product_ids:
+        return set()
+    return {
+        pid for (pid,) in db.query(RaffleProduct.funding_store_product_id)
+        .filter(
+            RaffleProduct.funding_store_product_id.in_(store_product_ids),
+            RaffleProduct.status == "funding",
+        )
+        .distinct()
+    }
+
+
 # 상점 상품별 지금까지 팔린 개수 — 보관함 수량 + 쌀 응모권(쿠폰) 상품 장수. 구매 취소하면 보관함 행이 지워져 빠진다.
 # 장부(crud/ledger.py _rounds)의 tickets_sold와 같은 기준
 def get_sold_counts(db: Session, store_product_ids: list[int]) -> dict[int, int]:

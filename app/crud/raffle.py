@@ -189,12 +189,29 @@ def fulfill_raffle_entry(
     # 전환 모금 중이면 이번 구매로 1/3을 넘었는지 확인해 응모 상품으로 전환한다
     if product.status == "funding" and sold + ticket_count >= funding_threshold(product.total_slots):
         _convert_funding(product)
+    _notify_almost(db, product, sold, sold + ticket_count)
     # 이번 구매로 매진됐으면 매진 시각을 남긴다 — 이 시각부터 RAFFLE_DRAW_DELAY_SECONDS 뒤에 자동 추첨
     if sold + ticket_count >= product.total_slots:
         mark_sold_out(db, product, _utcnow())
     # 추천인을 등록한 사람의 첫 응모권 구매면 본인·추천인에게 무료 응모권을 1장씩 준다
     referral_crud.grant_first_purchase_reward(db, user_id)
     return entry
+
+
+# 응모 80% 달성 알림톡 — 이번 응모로 80%를 처음 넘었고 아직 매진 전일 때만 (매진이면 응모 완성 알림이 대신 나간다).
+# 응모 상품(open)만 — 전환 모금 중(funding)은 1/3에서 이미 전환되므로 80%면 open이다
+ALMOST_PERCENT = 80
+
+
+def _notify_almost(db: Session, product: RaffleProduct, sold_before: int, sold_after: int) -> None:
+    threshold = -(-product.total_slots * ALMOST_PERCENT // 100)   # 올림
+    if product.status != "open" or not (sold_before < threshold <= sold_after < product.total_slots):
+        return
+    db.flush()   # 방금 만든 응모까지 세도록
+    alimtalk_crud.enqueue_raffle_almost(
+        db, product, sold_after,
+        [(user_id, tickets) for user_id, tickets, _ in get_user_ticket_totals(db, product.raffle_product_id)],
+    )
 
 
 # 보관함의 무료 응모권(첫 구매 선물 · 추천 응모권)으로 결제 없이 응모한다. 응모권 count장을 이 응모에 묶는다
@@ -229,6 +246,7 @@ def enter_with_free_tickets(db: Session, raffle_product_id: int, user_id: int, c
     # 전환 모금 중이면 이번 응모로 1/3을 넘었는지 확인해 응모 상품으로 전환한다
     if product.status == "funding" and sold + count >= funding_threshold(product.total_slots):
         _convert_funding(product)
+    _notify_almost(db, product, sold, sold + count)
     if sold + count >= product.total_slots:
         mark_sold_out(db, product, now)
     db.commit()

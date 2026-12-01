@@ -20,12 +20,16 @@ KINDS = {
     "raffle_sold_out": "SOLAPI_TEMPLATE_RAFFLE_SOLD_OUT",
     "raffle_failed": "SOLAPI_TEMPLATE_RAFFLE_FAILED",
     "shipped": "SOLAPI_TEMPLATE_SHIPPED",
+    "raffle_almost": "SOLAPI_TEMPLATE_RAFFLE_ALMOST",
+    "content_won": "SOLAPI_TEMPLATE_CONTENT_WON",
 }
 KIND_LABELS = {
     "raffle_entered": "응모 완료",
     "raffle_sold_out": "응모 완성",
     "raffle_failed": "응모 실패(자동 취소)",
     "shipped": "배송 출발",
+    "raffle_almost": "응모 80% 달성",
+    "content_won": "콘텐츠 당첨 안내",
 }
 
 
@@ -53,7 +57,23 @@ def template_id(kind: str) -> Optional[str]:
 #   응모 완성: #{회차명} #{전체수} #{수량} #{추첨일시}
 #   응모 실패(자동 취소): #{회차명} #{수량} #{환불내역}
 #   배송 출발: #{상품명} #{택배사} #{송장번호}
+#   응모 80% 달성: #{회차명} #{수량} #{판매수} #{전체수} #{판매율} #{마감일시}
+#   콘텐츠 당첨 안내: #{콘텐츠명} #{상품명}
 def build_variables(kind: str, data: dict) -> dict:
+    if kind == "raffle_almost":
+        return {
+            "#{회차명}": data["product_name"],
+            "#{수량}": str(data["ticket_count"]),
+            "#{판매수}": str(data["sold"]),
+            "#{전체수}": str(data["total"]),
+            "#{판매율}": str(data["percent"]),
+            "#{마감일시}": data["ends_at"],
+        }
+    if kind == "content_won":
+        return {
+            "#{콘텐츠명}": data["content_name"],
+            "#{상품명}": data["product_name"],
+        }
     if kind == "raffle_entered":
         return {
             "#{회차명}": data["product_name"],
