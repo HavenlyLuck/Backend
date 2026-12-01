@@ -121,12 +121,16 @@ def list_store_products(
     viewer: Optional[User] = Depends(get_optional_user),
 ):
     products = store_crud.get_store_products(db, pay_type=pay_type, include_sold_out=include_sold_out)
-    if not has_admin_access(viewer):
-        return products
+    ids = [p.store_product_id for p in products]
+    # 응모 전환 모금 중인 상품 — 카드에 "응모 전환 진행중" 배지
+    funding = store_crud.get_funding_store_product_ids(db, ids)
     # 관리자(OTP 인증)에게는 상품마다 팔린 개수를 함께 준다 — 상품 게시 "N개 판매" · 안 팔리고 끝난 상품 구분용
-    sold = store_crud.get_sold_counts(db, [p.store_product_id for p in products])
+    sold = store_crud.get_sold_counts(db, ids) if has_admin_access(viewer) else None
     return [
-        StoreProductResponse.model_validate(p).model_copy(update={"sold_count": sold.get(p.store_product_id, 0)})
+        StoreProductResponse.model_validate(p).model_copy(update={
+            "funding_active": p.store_product_id in funding,
+            **({"sold_count": sold.get(p.store_product_id, 0)} if sold is not None else {}),
+        })
         for p in products
     ]
 

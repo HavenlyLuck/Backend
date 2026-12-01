@@ -25,6 +25,7 @@ class StoreProductResponse(BaseModel):
     catalog_item_id: Optional[int] = None                  # 등록 상품 (장부용)
     created_at: datetime
     sold_count: Optional[int] = None                       # 관리자 목록에서만: 지금까지 팔린 개수 (구매 취소 제외)
+    funding_active: bool = False                           # 목록에서만: 응모 전환 모금이 진행 중인지 (카드 배지)
 
     class Config:
         from_attributes = True
