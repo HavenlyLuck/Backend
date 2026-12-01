@@ -17,3 +17,4 @@ from app.models.wishlist import WishlistItem
 from app.models.auth_throttle import AuthThrottle
 from app.models.alimtalk import AlimtalkMessage
 from app.models.idea_contest import IdeaContestEntry, IdeaContestLike, IdeaContestWeek
+from app.models.attendance import AttendanceCheck
