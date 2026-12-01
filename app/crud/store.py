@@ -215,6 +215,10 @@ def fulfill_store_purchase(
         if product.stock < quantity:
             raise StorePurchaseError("재고가 부족합니다")
         product.stock -= quantity
+        # 응모 전환 모금 중에 마지막 재고가 팔리면 모금을 취소·환불한다 (경품으로 줄 물건이 없어짐)
+        if product.stock == 0:
+            from app.crud import raffle as raffle_crud   # raffle → store 순환 import를 피해 여기서
+            raffle_crud.cancel_funding_on_store_sellout(db, product.store_product_id)
     item = storage_crud.add_store_purchase(
         db,
         user_id=user_id,

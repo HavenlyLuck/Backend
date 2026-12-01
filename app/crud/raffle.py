@@ -188,7 +188,7 @@ def fulfill_raffle_entry(
     alimtalk_crud.enqueue_raffle_entered(db, product, entry, sold + ticket_count)
     # 전환 모금 중이면 이번 구매로 1/3을 넘었는지 확인해 응모 상품으로 전환한다
     if product.status == "funding" and sold + ticket_count >= funding_threshold(product.total_slots):
-        _convert_funding(product)
+        _convert_funding(db, product)
     _notify_almost(db, product, sold, sold + ticket_count)
     # 이번 구매로 매진됐으면 매진 시각을 남긴다 — 이 시각부터 RAFFLE_DRAW_DELAY_SECONDS 뒤에 자동 추첨
     if sold + ticket_count >= product.total_slots:
@@ -245,7 +245,7 @@ def enter_with_free_tickets(db: Session, raffle_product_id: int, user_id: int, c
         t.used_at = now
     # 전환 모금 중이면 이번 응모로 1/3을 넘었는지 확인해 응모 상품으로 전환한다
     if product.status == "funding" and sold + count >= funding_threshold(product.total_slots):
-        _convert_funding(product)
+        _convert_funding(db, product)
     _notify_almost(db, product, sold, sold + count)
     if sold + count >= product.total_slots:
         mark_sold_out(db, product, now)
@@ -351,7 +351,7 @@ def cancel_expired_raffles(db: Session) -> None:
 # 응모를 취소하고 응모권 결제를 카드 취소 대기로 돌린다 (commit은 호출한 쪽에서). 반환: 환불할 payment_id들
 def _cancel_raffle(db: Session, product: RaffleProduct, reason: str) -> list[str]:
     product.status = "cancelled"
-    # 상점 상품에서 전환된 응모면 묶어 두었던 재고 1개를 상점으로 돌려준다
+    # 상점 상품에서 전환된 응모면 전환 때 뺀 재고 1개를 상점으로 돌려준다 (모금 단계에서 취소되면 뺀 재고가 없다)
     if product.funding_store_product_id is not None:
         store_product = (
             db.query(StoreProduct)
@@ -359,7 +359,7 @@ def _cancel_raffle(db: Session, product: RaffleProduct, reason: str) -> list[str
             .with_for_update()
             .first()
         )
-        if store_product and store_product.sale_mode != "regular":
+        if store_product and store_product.sale_mode != "regular" and product.converted_at is not None:
             store_product.stock += 1
         # 응모 상품이 상점으로 돌아갔으니 이 응모를 찜한 기록도 지운다
         db.query(WishlistItem).filter(WishlistItem.raffle_product_id == product.raffle_product_id).delete(
@@ -648,12 +648,35 @@ def funding_threshold(total_slots: int) -> int:
     return -(-total_slots // FUNDING_THRESHOLD_DIVISOR)
 
 
-def _convert_funding(product: RaffleProduct) -> None:
+# 전환 성공 — 이때 상점 재고 1개를 경품으로 뺀다 (모금 중에는 상점에서 그대로 판다).
+# 모금 중 상점에서 마지막 재고가 팔리면 모금이 취소되므로(cancel_funding_on_store_sellout) 여기서는 재고가 남아 있다
+def _convert_funding(db: Session, product: RaffleProduct) -> None:
+    store_product = (
+        db.query(StoreProduct)
+        .filter(StoreProduct.store_product_id == product.funding_store_product_id)
+        .with_for_update()
+        .first()
+    ) if product.funding_store_product_id is not None else None
+    if store_product and store_product.sale_mode != "regular":   # 일반 상품은 개수가 없어 빼지 않는다
+        if store_product.stock >= 1:
+            store_product.stock -= 1
+        else:
+            logging.warning("funding %s converted but store %s has no stock", product.raffle_product_id, store_product.store_product_id)
     now = _utcnow()
     product.status = "open"
     product.converted_at = now
     product.starts_at = now
     product.ends_at = now + timedelta(days=FUNDING_RAFFLE_DURATION_DAYS)
+
+
+# 모금 중에 상점에서 마지막 재고가 팔리면 경품으로 줄 물건이 없어지므로 모금을 취소한다 (상점 판매가 우선).
+# 모금 참여자에게 응모 실패 알림톡 + 카드 결제 취소 대기 · 쌀 응모권 반환. commit은 호출한 쪽에서. 반환: 환불할 payment_id들
+def cancel_funding_on_store_sellout(db: Session, store_product_id: int) -> list[str]:
+    funding = get_active_funding(db, store_product_id, for_update=True)
+    if funding is None:
+        return []
+    alimtalk_crud.enqueue_raffle_failed(db, funding)
+    return _cancel_raffle(db, funding, "상점에서 상품이 모두 판매되어 응모 전환이 취소되었습니다")
 
 
 # 이 상점 상품의 진행 중인 전환 모금 (없으면 None)
@@ -721,7 +744,7 @@ def check_can_fund(db: Session, store_product: Optional[StoreProduct], ticket_co
         raise RaffleEntryError("남은 응모권이 부족합니다")
 
 
-# 결제가 확인된 뒤 — 진행 중인 모금에 응모권을 발급한다. 모금이 없으면 상점 재고 1개를 묶어 새 모금을 연다
+# 결제가 확인된 뒤 — 진행 중인 모금에 응모권을 발급한다. 모금이 없으면 새 모금을 연다
 # (commit은 호출한 쪽에서). 발급할 수 없으면 RaffleEntryError
 def fulfill_store_funding(
     db: Session, store_product_id: int, user_id: int, ticket_count: int, amount_paid: int, payment_id: str,
@@ -730,7 +753,7 @@ def fulfill_store_funding(
     return fulfill_raffle_entry(db, funding.raffle_product_id, user_id, ticket_count, amount_paid, payment_id)
 
 
-# 보관함 쌀 응모권으로 전환 모금에 참여한다 — 진행 중인 모금이 없으면 상점 재고 1개를 묶어 새 모금을 연다. commit까지 한다
+# 보관함 쌀 응모권으로 전환 모금에 참여한다 — 진행 중인 모금이 없으면 새 모금을 연다. commit까지 한다
 def fund_with_free_tickets(db: Session, store_product_id: int, user_id: int, count: int) -> RaffleEntry:
     if count <= 0:
         raise RaffleEntryError("응모권 수는 1장 이상이어야 합니다")
@@ -757,9 +780,8 @@ def _get_or_open_funding(db: Session, store_product_id: int, user_id: int) -> Ra
         reason = funding_blocked_reason(db, store_product)
         if reason:
             raise RaffleEntryError(reason)
+        # 모금 중에는 재고를 빼지 않는다 — 전환에 성공할 때 뺀다(_convert_funding)
         now = _utcnow()
-        if store_product.sale_mode != "regular":   # 일반 상품은 개수가 없어 묶지 않는다
-            store_product.stock -= 1
         funding = RaffleProduct(
             admin_id=store_product.admin_id,
             product_name=store_product.product_name,
