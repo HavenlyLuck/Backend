@@ -24,7 +24,7 @@ def create_store_product(
     image_url: Optional[str],
     inventory_item_id: Optional[int] = None,
     funding_disabled: bool = False,
-    sale_mode: str = "limited",
+    sale_mode: str = "regular",
     catalog_item_id: Optional[int] = None,
 ) -> StoreProduct:
     # 재고에서 고른 품목이면 판매 수량만큼 이 상품에 묶는다 (모자라면 InventoryError). 일반 상품은 개수가 없어 묶지 않는다
@@ -53,22 +53,24 @@ def create_store_product(
     return product
 
 
-# include_sold_out=False면 품절 상품은 뺀다 — 단 응모 전환 모금이 진행 중인 상품(재고를 모금에 묶어 0개)은 보여준다
+# include_sold_out=False면 응모 상품으로 넘어간 상품만 뺀다 — 응모 전환에 성공해 마지막 재고가 응모 경품이 된 상품(재고 0).
+# 상점에서 다 팔려 품절된 상품은 목록에 남겨 SOLD OUT으로 보여준다 (상세에서 구매 버튼 대신 SOLD OUT)
 def get_store_products(db: Session, pay_type: Optional[str] = None, include_sold_out: bool = True) -> list[StoreProduct]:
     query = db.query(StoreProduct).filter(StoreProduct.deleted_at.is_(None))
     if pay_type:
         query = query.filter(StoreProduct.pay_type == pay_type)
     if not include_sold_out:
-        funding = (
+        moved_to_raffle = (
             db.query(RaffleProduct.raffle_product_id)
             .filter(
                 RaffleProduct.funding_store_product_id == StoreProduct.store_product_id,
-                RaffleProduct.status == "funding",
+                RaffleProduct.converted_at.isnot(None),
+                RaffleProduct.status != "cancelled",   # 응모가 취소되면 재고가 상점으로 돌아온다
             )
             .exists()
         )
-        # 일반 상품은 개수 없이 파니(stock 0) 품절로 빼지 않는다
-        query = query.filter(or_(StoreProduct.stock > 0, StoreProduct.sale_mode == "regular", funding))
+        # 재고가 남았거나 일반 상품(개수 없이 판다)이면 그대로, 재고 0이면 응모로 넘어간 게 아닐 때만 (= 상점에서 품절)
+        query = query.filter(or_(StoreProduct.stock > 0, StoreProduct.sale_mode == "regular", ~moved_to_raffle))
     return query.order_by(StoreProduct.created_at.desc()).all()
 
 

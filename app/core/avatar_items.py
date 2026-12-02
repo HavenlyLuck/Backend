@@ -13,6 +13,10 @@ AVATAR_ITEMS: dict[str, dict] = {
     "shoes-sneakers": {"name": "흰 운동화", "price": 1500, "slot": "shoes"},
     "held-milktea": {"name": "밀크티 한 잔", "price": 2000, "slot": "held"},
     "held-balloon": {"name": "하트 풍선", "price": 2000, "slot": "held"},
+    # 토벌봉 (손에 드는 소품)
+    "held-chiikawa-stick": {"name": "치이카와 토벌봉", "price": 2000, "slot": "held"},
+    "held-hachiware-stick": {"name": "하치와레 토벌봉", "price": 2000, "slot": "held"},
+    "held-usagi-stick": {"name": "우사기 토벌봉", "price": 2000, "slot": "held"},
     "bg-night": {"name": "달빛 밤하늘", "price": 5000, "slot": "background"},
     "bg-stage": {"name": "스포트라이트 무대", "price": 5000, "slot": "background"},
     "bg-park": {"name": "햇살 공원", "price": 5000, "slot": "background"},
