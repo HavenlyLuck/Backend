@@ -34,7 +34,8 @@ def create_store_product(
     image: Optional[UploadFile] = File(None),
     inventory_item_id: Optional[int] = Form(None),
     funding_disabled: bool = Form(False),
-    sale_mode: Literal["limited", "regular"] = Form("limited"),   # 한정 / 일반(개수 없이 계속 판매)
+    # 한정 상품은 없앴다 (2026-12) — 예전 화면이 보내도 받기만 하고 항상 일반(개수 없이 계속 판매)으로 올린다
+    sale_mode: Literal["limited", "regular"] = Form("regular"),
     catalog_item_id: Optional[int] = Form(None),                   # 등록 상품 연결 (재고 확인·묶기 없음, 장부용)
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
@@ -56,11 +57,11 @@ def create_store_product(
             pay_type=pay_type,
             category=category,
             price=price,
-            stock=stock,
+            stock=0,   # 일반 상품은 개수가 없다
             image_url=image_url,
             inventory_item_id=inventory_item_id,
             funding_disabled=funding_disabled and pay_type == "cash",
-            sale_mode=sale_mode,
+            sale_mode="regular",
             catalog_item_id=catalog_item_id,
         )
     except inventory_crud.InventoryError as e:

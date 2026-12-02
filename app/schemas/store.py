@@ -21,7 +21,7 @@ class StoreProductResponse(BaseModel):
     image_url: Optional[str] = None
     gallery_urls: list[str] = []   # 상세 사진 (대표 사진 제외)
     funding_disabled: bool = False
-    sale_mode: Literal["limited", "regular"] = "limited"   # 일반(regular)은 개수 없이 계속 판다 — stock은 0
+    sale_mode: Literal["limited", "regular"] = "regular"   # 일반(regular)은 개수 없이 계속 판다 — stock은 0 (한정은 2026-12에 없앴다)
     catalog_item_id: Optional[int] = None                  # 등록 상품 (장부용)
     created_at: datetime
     sold_count: Optional[int] = None                       # 관리자 목록에서만: 지금까지 팔린 개수 (구매 취소 제외)
