@@ -13,6 +13,7 @@ AVATAR_ITEMS: dict[str, dict] = {
     "shoes-sneakers": {"name": "흰 운동화", "price": 1500, "slot": "shoes"},
     "held-milktea": {"name": "밀크티 한 잔", "price": 2000, "slot": "held"},
     "held-balloon": {"name": "하트 풍선", "price": 2000, "slot": "held"},
+    "held-red-scarf": {"name": "빨간 목도리", "price": 2000, "slot": "held"},   # 아이디어 공모전 3등 수상작
     # 토벌봉 (손에 드는 소품)
     "held-chiikawa-stick": {"name": "치이카와 토벌봉", "price": 2000, "slot": "held"},
     "held-hachiware-stick": {"name": "하치와레 토벌봉", "price": 2000, "slot": "held"},
@@ -41,12 +42,17 @@ AVATAR_ITEMS: dict[str, dict] = {
     "aura-thunder": {"name": "정전기", "price": 8000, "slot": "aura"},
     "aura-blue-flame": {"name": "푸른 도깨비불", "price": 8000, "slot": "aura"},
     "aura-sakura": {"name": "벚꽃 바람", "price": 8000, "slot": "aura"},
+    # 피부 — 캐릭터 피부색 (그림은 프론트 lib/avatar/skins.ts). 안 입으면 기본 피부
+    "skin-fair": {"name": "하얀 피부", "price": 1000, "slot": "skin"},
+    "skin-tan": {"name": "구릿빛 피부", "price": 1000, "slot": "skin"},
+    "skin-brown": {"name": "갈색 피부", "price": 1000, "slot": "skin"},
+    "skin-deep": {"name": "짙은 갈색 피부", "price": 1000, "slot": "skin"},
     # 등 — 날개·망토처럼 등에 다는 장식 (그림은 프론트 lib/avatar/backs.ts). 오라와 같이 입을 수 있다
     "back-angel-wings": {"name": "천사 날개", "price": 5000, "slot": "back"},
 }
 
 # 착용 칸 — 칸마다 아이템 하나씩 (머리 모양은 무료라 상점 아이템이 아니다). 프론트 shopItems.ts의 WEAR_SLOTS와 같다
-# 머리(상점 머리 — 입으면 무료 머리 모양 대신 그린다)·상의·하의·모자·신발·소품(held)·등·오라·배경
+# 머리(상점 머리 — 입으면 무료 머리 모양 대신 그린다)·피부(피부색)·상의·하의·모자·신발·소품(held)·등·오라·배경
 # 표정·문신 칸과 그 아이템, 댄디 가르마·짧은 스포츠머리는 없앴다 (2026-11). 오픈 전 상품 정리로 머리 6개·가죽 재킷 세트·하의 9개·별 요술봉·노을 강가·천운 행운방도 없앴다. 이미 산 회원의 보유 기록(user_avatar_items)은 남지만 착용·구매는 안 된다
-AVATAR_ITEM_SLOTS = ("hairItem", "top", "bottom", "hat", "shoes", "held", "back", "aura", "background")
+AVATAR_ITEM_SLOTS = ("hairItem", "skin", "top", "bottom", "hat", "shoes", "held", "back", "aura", "background")
 
