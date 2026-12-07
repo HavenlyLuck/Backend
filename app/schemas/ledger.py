@@ -46,7 +46,7 @@ class LedgerOutflow(BaseModel):
     catalog_item_id: Optional[int] = None
     item_name: str
     quantity: int
-    reason: Literal["raffle_win", "kuji_prize", "kuji_last_one", "store_sale", "ssal_shop", "storage_convert", "return", "reclaim", "adjust"]
+    reason: Literal["raffle_win", "kuji_prize", "kuji_last_one", "store_sale", "ssal_shop", "storage_convert", "return", "reclaim", "adjust", "content_prize"]
     adjust_reason: Optional[Literal["damaged", "lost", "count", "giveaway", "other"]] = None   # reason=adjust만
     memo: Optional[str] = None                                                                 # reason=adjust만
 

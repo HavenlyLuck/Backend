@@ -29,13 +29,16 @@ def create_kuji_set(
     last_one_inventory_item_id: Optional[int] = None,
     last_one_catalog_item_id: Optional[int] = None,
 ) -> KujiSet:
-    # 재고에서 고른 상은 그 개수만큼, 라스트원상은 1개를 이 쿠지에 묶는다 (모자라면 InventoryError)
-    needs = [(p["inventory_item_id"], p["quantity"]) for p in prizes if p.get("inventory_item_id") is not None]
-    if last_one_name and last_one_inventory_item_id is not None:
-        needs.append((last_one_inventory_item_id, 1))
-    if needs:
-        inventory_crud.check_available(db, needs)
+    # 실물 상은 그 개수만큼, 라스트원상은 1개를 이 쿠지에 묶는다 — 품목(등록 상품, 없으면 예전 재고 품목)별 합계가
+    # 남은 재고(available) 이하여야 한다 (모자라면 InventoryError). 쌀포인트 상 · 이벤트 상품(쌀 응모권)은 검사하지 않는다
     inventory_crud.check_catalog_items(db, [p.get("catalog_item_id") for p in prizes] + [last_one_catalog_item_id])
+    needs = [
+        (p.get("catalog_item_id") or p.get("inventory_item_id"), p["quantity"])
+        for p in prizes if not p.get("point_amount")
+    ]
+    if last_one_name:
+        needs.append((last_one_catalog_item_id or last_one_inventory_item_id, 1))
+    inventory_crud.check_available(db, needs, skip_event=True)
     total = sum(p["quantity"] for p in prizes)
     kuji = KujiSet(
         admin_id=admin_id,

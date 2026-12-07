@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_admin, get_current_user, get_optional_user
+from app.crud import content_prize as content_prize_crud
 from app.crud import idea_contest as crud
 from app.database import get_db
 from app.models.user import User
@@ -34,7 +35,11 @@ def get_current(db: Session = Depends(get_db), viewer: Optional[User] = Depends(
         "week_start": week,
         "starts_at": starts_at,
         "ends_at": ends_at,
-        "prizes": [{"rank": r, "ssal_ticket": n} for r, n in crud.PRIZES.items()],
+        "prizes": [
+            {"rank": p["slot"], "ssal_ticket": p["amount"] if p["kind"] == "ticket" else 0, "kind": p["kind"],
+             "amount": p["amount"], "name": p["name"], "image_url": p["image_url"]}
+            for p in content_prize_crud.get_prizes(db, "idea_contest")
+        ],
         "max_entries_per_week": crud.MAX_ENTRIES_PER_WEEK,
         "my_entry_count": crud.count_my_entries(db, viewer.user_id, week) if viewer else 0,
         "entries": [_public(r, viewer) for r in crud.list_week(db, week, viewer_id=viewer_id)],

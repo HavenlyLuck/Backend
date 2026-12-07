@@ -10,6 +10,7 @@ from app.models.raffle import RaffleProduct
 from app.models.store import StoreProduct
 from app.models.kuji import KujiSet, KujiPrize
 from app.models.storage import StorageItem
+from app.models.content_prize import ContentPrize
 
 """
 재고 수량은 세 칸으로 나뉜다 (등록하면 묶이고, 팔리면 빠진다):
@@ -41,6 +42,8 @@ def _owner(catalog_item_id: Optional[int], link_map: dict, product_type: str, pr
 
 # 물건이 회사에 남는 보관함 상태 — 보관 기한이 지나 쌀 응모권으로 바뀜 · 관리자가 재고로 되돌림
 KEPT_STATUSES = ("converted", "reclaimed")
+# 보관함 출처 → 컨텐츠 이름 (실제 상품은 storage_items.catalog_item_id로 등록 상품에 연결된다)
+CONTENT_SOURCES = {"lightning": "번개 피하기", "idea_contest": "아이디어 공모전"}
 
 
 def _converted(db: Session, column, ids, *extra) -> dict[int, int]:
@@ -149,6 +152,20 @@ def _product_usage(db: Session, item_ids) -> dict[int, list[dict]]:
             "product_type": "kuji", "product_id": k.kuji_set_id,
             "product_name": f"[쿠지] {k.title} 라스트원상",
         })
+
+    # 컨텐츠 실제 상품 (번개 피하기 · 아이디어 공모전) — 당첨돼 보관함에 들어간 수가 나간 수.
+    # 미리 묶어 두지 않는다(판매 중 0) — 재고가 없으면 번개 피하기 시작 · 공모전 시상을 막는다 (crud/content_prize.py)
+    for item_id, source, n in (
+        db.query(StorageItem.catalog_item_id, StorageItem.source, func.sum(StorageItem.quantity))
+        .filter(StorageItem.catalog_item_id.in_(ids), StorageItem.source.in_(CONTENT_SOURCES),
+                StorageItem.status.notin_(KEPT_STATUSES))
+        .group_by(StorageItem.catalog_item_id, StorageItem.source)
+    ):
+        out[item_id].append({
+            "reserved": 0, "sold": int(n or 0),
+            "product_type": "content", "product_id": 0,
+            "product_name": f"[컨텐츠] {CONTENT_SOURCES[source]}",
+        })
     return out
 
 
@@ -235,7 +252,7 @@ def get_items(db: Session) -> list[dict]:
 # 등록 상품이 지금 판매 중인 곳 — 관리자 상품 목록에서 "올라가 있는 상품"과 "아무 데도 안 올라간 상품"을 구분한다.
 # 판매 중: 응모 open · 상점(삭제 안 됨, 남은 수량이 있거나 일반 판매거나 응모 전환 모금 중) · 쿠지 open.
 # 등록 상품 연결(catalog_item_id)과 재고 묶기(inventory_links) 둘 다 본다. 반환: {item_id: ["응모", "상점(일반)", ...]}
-POSTED_ORDER = ("응모", "상점(일반)", "상점(쌀포인트)", "쿠지")
+POSTED_ORDER = ("응모", "상점(일반)", "상점(쌀포인트)", "컨텐츠", "쿠지")
 
 
 def get_posted_places(db: Session, item_ids: list[int]) -> dict[int, list[str]]:
@@ -292,6 +309,10 @@ def get_posted_places(db: Session, item_ids: list[int]) -> dict[int, list[str]]:
         elif (ptype == "kuji_prize" and pid in prize_sets) or (ptype == "kuji_last_one" and pid in live_kuji_ids):
             places[item_id].add("쿠지")
 
+    # 컨텐츠 상품으로 걸어 둔 등록 상품
+    for (cid,) in db.query(ContentPrize.catalog_item_id).filter(ContentPrize.catalog_item_id.in_(wanted)):
+        places[cid].add("컨텐츠")
+
     return {cid: [p for p in POSTED_ORDER if p in s] for cid, s in places.items()}
 
 
@@ -313,14 +334,26 @@ def _lock_item_summary(db: Session, item_id: int) -> dict:
     return _summaries(db, [item])[0]
 
 
-# 상품 등록과 같은 트랜잭션에서 호출한다 (commit은 호출한 쪽에서).
-# needs: [(item_id, 묶을 수량)] — 같은 품목이 여러 줄이면 합쳐서 검사한다
-def check_available(db: Session, needs: list[tuple[int, int]]) -> None:
+# 이벤트 상품(쌀 응모권 등) — 실물 재고가 아니라 게시 수량을 막지 않는다 (프론트 lib/catalog.ts isEventItem과 같은 규칙)
+EVENT_ITEM_WORD = "응모권"
+
+
+def is_event_item(name: Optional[str]) -> bool:
+    return EVENT_ITEM_WORD in (name or "")
+
+
+# 상품 등록과 같은 트랜잭션에서 호출한다 (commit은 호출한 쪽에서). 품목 행을 잠그고 남은 재고(available)와 비교한다.
+# needs: [(item_id, 묶을 수량)] — 같은 품목이 여러 줄이면 합쳐서 검사한다. item_id가 None인 줄은 건너뛴다
+# skip_event: 이벤트 상품(이름에 "응모권")은 검사하지 않는다
+def check_available(db: Session, needs: list[tuple[Optional[int], int]], skip_event: bool = False) -> None:
     totals: dict[int, int] = defaultdict(int)
     for item_id, qty in needs:
-        totals[item_id] += qty
+        if item_id is not None and qty > 0:
+            totals[item_id] += qty
     for item_id in sorted(totals):
         s = _lock_item_summary(db, item_id)
+        if skip_event and is_event_item(s["name"]):
+            continue
         if totals[item_id] > s["available"]:
             raise InventoryError(f"'{s['name']}' 재고가 {s['available']}개뿐이라 {totals[item_id]}개를 올릴 수 없습니다")
 
@@ -334,16 +367,23 @@ def get_link(db: Session, product_type: str, product_id: int) -> Optional[Invent
     return db.query(InventoryLink).filter(InventoryLink.product_type == product_type, InventoryLink.product_id == product_id).first()
 
 
-# 상점 수량 조정 — 늘리면 늘린 만큼 재고가 있어야 한다 (상품 행은 호출한 쪽에서 잠근다)
-def check_store_stock_increase(db: Session, store_product_id: int, delta: int) -> None:
-    if delta <= 0:
+# 상점 수량 조정 — 늘리면 늘린 만큼(delta) 남은 재고가 있어야 한다. 품목 = 등록 상품(catalog_item_id), 없으면 예전 재고 연결.
+# 지금 수량은 이미 판매 중(reserved)으로 빠져 있으므로 delta만 비교한다 — 수량을 바꾸기 전에 부른다 (상품 행은 호출한 쪽에서 잠근다)
+def check_store_stock_increase(db: Session, product: StoreProduct, new_stock: int) -> None:
+    delta = new_stock - (product.stock or 0)
+    if delta <= 0 or product.sale_mode != "limited":
         return
-    link = get_link(db, "store", store_product_id)
-    if not link:
+    item_id = product.catalog_item_id
+    if item_id is None:
+        link = get_link(db, "store", product.store_product_id)
+        item_id = link.item_id if link else None
+    if item_id is None:
         return
-    s = _lock_item_summary(db, link.item_id)
+    s = _lock_item_summary(db, item_id)
+    if is_event_item(s["name"]):
+        return
     if delta > s["available"]:
-        raise InventoryError(f"재고가 {s['available']}개뿐이라 {delta}개를 더 올릴 수 없습니다")
+        raise InventoryError(f"'{s['name']}' 재고가 {s['available']}개뿐이라 {delta}개를 더 올릴 수 없습니다")
 
 
 def get_item_for_product(db: Session, product_type: str, product_id: int) -> Optional[dict]:

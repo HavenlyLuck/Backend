@@ -27,9 +27,12 @@ def create_store_product(
     sale_mode: str = "regular",
     catalog_item_id: Optional[int] = None,
 ) -> StoreProduct:
-    # 게시 수량은 등록 상품 재고(available)로 막지 않는다 — 주문 후 매입(먼저 올리고 팔리면 떼 옴) 상품도 있다.
-    # 재고에서 고른 품목(예전 방식)이면 한정 상품만 연결해 둔다 (일반 상품은 개수가 없어 묶지 않는다)
+    # 한정 상품은 올리는 수량이 등록 상품의 남은 재고(available) 이하여야 한다 — 품목 행을 잠그고 검사해
+    # 화면을 거치지 않은 요청 · 두 곳에서 동시에 게시하는 경우도 막는다. 일반 상품은 개수가 없어 검사 · 묶기 없음.
+    # 이벤트 상품(쌀 응모권)은 검사하지 않는다. 재고에서 고른 품목(예전 방식)이면 한정 상품만 연결해 둔다
     inventory_crud.check_catalog_items(db, [catalog_item_id])
+    if sale_mode == "limited":
+        inventory_crud.check_available(db, [(catalog_item_id or inventory_item_id, stock)], skip_event=True)
     product = StoreProduct(
         admin_id=admin_id,
         product_name=product_name,

@@ -43,7 +43,7 @@ class InventoryAdjustmentCreate(BaseModel):
 
 
 class InventoryAllocationResponse(BaseModel):
-    product_type: Literal["raffle", "kuji", "store"]
+    product_type: Literal["raffle", "kuji", "store", "content"]
     product_id: int
     product_name: str
     reserved: int

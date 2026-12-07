@@ -1,7 +1,8 @@
 """
 천운 아바타 아이디어 공모전 — 고객이 원하는 아바타 아이템 아이디어를 그림판에 그려 올리고,
-한 주(한국 시간 월요일 0시 ~ 다음 월요일 0시)가 끝나면 관리자가 1·2·3등을 뽑아 쌀 응모권을 준다.
-  1등 10장, 2등 7장, 3등 5장 — 보관함의 쌀 응모권(free_tickets, kind=idea_contest)으로 바로 들어간다.
+한 주(한국 시간 월요일 0시 ~ 다음 월요일 0시)가 끝나면 관리자가 1·2·3등을 뽑아 상품을 준다.
+  상품은 관리자 "상품 게시 > 컨텐츠"에서 등수마다 등록한다 (crud/content_prize.py — 쌀포인트 · 쌀 응모권 · 실제 상품 · 아바타 교환권).
+  등록 전에는 1등 쌀 응모권 10장, 2등 7장, 3등 5장.
 """
 from datetime import date, datetime, timedelta, timezone
 from typing import Optional
@@ -10,12 +11,12 @@ from sqlalchemy import func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.models.free_ticket import FreeTicket
 from app.models.idea_contest import IdeaContestEntry, IdeaContestLike, IdeaContestWeek
 from app.models.user import User
 from app.crud import alimtalk as alimtalk_crud
+from app.crud import content_prize as content_prize_crud
 
-PRIZES: dict[int, int] = {1: 10, 2: 7, 3: 5}   # 등수 → 쌀 응모권 장수
+MAX_WINNERS = content_prize_crud.SLOTS["idea_contest"]   # 1·2·3등
 CONTENT_NAME = "천운 아바타 아이디어 공모전"    # 콘텐츠 당첨 안내 알림톡의 #{콘텐츠명}
 # 아바타 분류 — 프론트 아바타 꾸미기 분류(lib/avatar/shopItems.ts의 WEAR_SLOTS)와 같은 값
 CATEGORIES = ("hairItem", "top", "bottom", "hat", "shoes", "held", "back", "aura", "background")
@@ -181,8 +182,8 @@ def set_hidden(db: Session, entry: IdeaContestEntry, hidden: bool) -> None:
 
 # 시상 — 끝난 주에서 1등부터 차례로 고른 응모작(1~3개)에 등수를 매기고 쌀 응모권을 넣는다. commit까지 한다
 def award_week(db: Session, week_start: date, entry_ids: list[int], admin_id: int) -> None:
-    if not 1 <= len(entry_ids) <= len(PRIZES):
-        raise IdeaContestError(f"수상작은 1~{len(PRIZES)}개를 골라주세요")
+    if not 1 <= len(entry_ids) <= MAX_WINNERS:
+        raise IdeaContestError(f"수상작은 1~{MAX_WINNERS}개를 골라주세요")
     if len(set(entry_ids)) != len(entry_ids):
         raise IdeaContestError("같은 응모작을 두 번 고를 수 없어요")
     if week_start >= current_week():
@@ -208,17 +209,32 @@ def award_week(db: Session, week_start: date, entry_ids: list[int], admin_id: in
     if len({e.user_id for e in picked}) != len(picked):
         raise IdeaContestError("한 사람은 한 번만 수상할 수 있어요")
 
+    # 등수별 상품 — 뽑은 등수의 상품이 모두 등록돼 있어야 하고, 실제 상품은 재고가 있어야 한다
+    prizes = {p["slot"]: p for p in content_prize_crud.get_prizes(db, "idea_contest")}
+    needed = [prizes.get(rank) for rank in range(1, len(picked) + 1)]
+    if any(p is None for p in needed):
+        raise IdeaContestError("상품이 등록되지 않은 등수가 있어요. 상품 게시 > 컨텐츠에서 먼저 등록해 주세요")
+    use: dict[int, int] = {}
+    for p in needed:
+        if p["kind"] == "goods":
+            use[p["catalog_item_id"]] = use.get(p["catalog_item_id"], 0) + 1
+    stock = content_prize_crud.goods_stock(db, use.keys())
+    for item_id, n in use.items():
+        if stock.get(item_id, 0) < n:
+            name = next(p["name"] for p in needed if p.get("catalog_item_id") == item_id)
+            raise IdeaContestError(f"'{name}' 재고가 {max(stock.get(item_id, 0), 0)}개라 시상할 수 없어요. 재고를 먼저 채워 주세요")
+
     # 주 행을 먼저 넣는다 — 두 관리자가 동시에 눌러도 기본키가 겹쳐 한 번만 지급된다
     db.add(IdeaContestWeek(week_start=week_start, awarded_by=admin_id))
     db.flush()
-    now = _utcnow()
     for rank, e in enumerate(picked, start=1):
         e.rank = rank
-        db.add_all(FreeTicket(user_id=e.user_id, kind="idea_contest", created_at=now) for _ in range(PRIZES[rank]))
+        prize = prizes[rank]
+        content_prize_crud.grant(db, "idea_contest", prize, e.user_id, e.entry_id, f"아이디어 공모전 {rank}등 상품")
         # 수상자에게 콘텐츠 당첨 안내 알림톡 (시상과 같은 트랜잭션 — 시상이 롤백되면 알림도 사라진다)
         alimtalk_crud.enqueue_content_won(
             db, e.user_id, f"content_won:idea:{e.entry_id}",
-            CONTENT_NAME, f"{rank}등 쌀 응모권 {PRIZES[rank]}장",
+            CONTENT_NAME, f"{rank}등 {prize['name']}",
         )
     db.commit()
 
