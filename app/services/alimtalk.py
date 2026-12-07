@@ -35,11 +35,13 @@ KIND_LABELS = {
 
 class AlimtalkError(Exception):
     """보내지 못함. retryable이면 잠시 뒤 다시 보내 볼 만하다 (네트워크·솔라피 서버 오류).
-    throttled: 같은 번호로 짧은 시간에 연달아 보내 솔라피가 거부함 — 간격을 두고 다시 보내면 된다"""
-    def __init__(self, message: str, retryable: bool = False, throttled: bool = False):
+    throttled: 같은 번호로 짧은 시간에 연달아 보내 솔라피가 거부함 — 간격을 두고 다시 보내면 된다
+    ip_blocked: 솔라피에 등록되지 않은 IP(로컬 개발 서버 등)에서 보냄 — 알림 잘못이 아니라 이 서버가 보낼 수 없는 것"""
+    def __init__(self, message: str, retryable: bool = False, throttled: bool = False, ip_blocked: bool = False):
         super().__init__(message)
         self.retryable = retryable or throttled
         self.throttled = throttled
+        self.ip_blocked = ip_blocked
 
 
 def is_configured() -> bool:
@@ -143,7 +145,10 @@ def send(to: str, template: str, variables: dict) -> str:
             message = f"{err.get('errorCode', e.code)}: {err.get('errorMessage', '')}"
         except ValueError:
             message = f"HTTP {e.code}"
-        raise AlimtalkError(message, retryable=e.code >= 500, throttled=e.code == 429 or "반복 발송" in message)
+        raise AlimtalkError(
+            message, retryable=e.code >= 500, throttled=e.code == 429 or "반복 발송" in message,
+            ip_blocked=e.code == 403 and "IP" in message,
+        )
     except (urllib.error.URLError, TimeoutError, ValueError) as e:
         raise AlimtalkError(f"솔라피 연결 실패: {e}", retryable=True)
 
