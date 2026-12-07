@@ -37,7 +37,7 @@ def create_store_product(
     # limited(한정): 올린 개수(stock)만큼 팔고 다 팔리면 매진 / regular(일반): 개수 없이 계속 판매 (stock 0)
     # 프론트 규칙 — 결제 상점 전부 · 쌀포인트 상점 goods는 한정, 쌀포인트 상점 avatar · coupon은 일반
     sale_mode: Literal["limited", "regular"] = Form("regular"),
-    catalog_item_id: Optional[int] = Form(None),                   # 등록 상품 연결 (재고 확인·묶기 없음, 장부용)
+    catalog_item_id: Optional[int] = Form(None),                   # 등록 상품 연결 — 한정 상품이면 남은 재고 이하로만 올릴 수 있다
     db: Session = Depends(get_db),
     admin: User = Depends(get_current_admin),
 ):
@@ -72,7 +72,7 @@ def create_store_product(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# 상점 판매 수량 조정 (관리자) — 0 = 판매 종료. 등록 상품 재고로 막지 않는다 (주문 후 매입 상품도 있음)
+# 상점 판매 수량 조정 (관리자) — 0 = 판매 종료. 한정 상품을 늘리면 늘린 만큼 등록 상품의 남은 재고가 있어야 한다
 @router.patch("/{store_product_id}", response_model=StoreProductResponse)
 def update_store_product_stock(
     store_product_id: int,
@@ -86,6 +86,11 @@ def update_store_product_stock(
     if not product:
         db.rollback()
         raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다")
+    try:
+        inventory_crud.check_store_stock_increase(db, product, payload.stock)   # 수량을 바꾸기 전에 검사
+    except inventory_crud.InventoryError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
     product.stock = payload.stock
     db.commit()
     db.refresh(product)

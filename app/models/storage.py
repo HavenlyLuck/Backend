@@ -6,12 +6,15 @@ class StorageItem(Base):
     __tablename__ = "storage_items"
     storage_item_id   = Column(Integer, primary_key=True, autoincrement=True)
     user_id           = Column(Integer, ForeignKey("users.user_id"), nullable=False)
-    source            = Column(Enum("raffle", "store", "kuji", "lightning", name="storage_source"), nullable=False)
+    source            = Column(Enum("raffle", "store", "kuji", "lightning", "idea_contest", name="storage_source"), nullable=False)
     raffle_product_id = Column(Integer, ForeignKey("raffle_products.raffle_product_id"), unique=True, nullable=True)   # 당첨 상품 (상품당 1건)
     store_product_id  = Column(Integer, ForeignKey("store_products.store_product_id"), nullable=True)                 # 상점 구매 상품
     kuji_set_id       = Column(Integer, ForeignKey("kuji_sets.kuji_set_id"), nullable=True)      # 쿠지 당첨 (라스트원상은 kuji_prize_id 없이 이것만)
     kuji_prize_id     = Column(Integer, ForeignKey("kuji_prizes.kuji_prize_id"), nullable=True)
-    prize_name        = Column(String(100), nullable=True)   # 번개 피하기 실물 상품 이름 (source=lightning — 연결된 상품 행이 없다)
+    # 컨텐츠(번개 피하기 · 아이디어 공모전) 실제 상품 — 연결된 상품 행이 없어 이름 · 사진을 복사해 두고, 등록 상품(catalog_item_id)으로 재고에서 뺀다
+    prize_name        = Column(String(100), nullable=True)
+    prize_image_url   = Column(String(500), nullable=True)
+    catalog_item_id   = Column(Integer, ForeignKey("inventory_items.item_id"), nullable=True, index=True)
     quantity          = Column(Integer, nullable=False, default=1, server_default="1")
     amount_spent      = Column(Integer, nullable=True)     # 쓴 금액 스냅샷 — 결제 상점·쿠지는 원, 쌀포인트 상점은 쌀포인트
     payment_id        = Column(String(64), ForeignKey("payments.payment_id"), nullable=True)   # 카드 결제로 받은 경우 그 결제

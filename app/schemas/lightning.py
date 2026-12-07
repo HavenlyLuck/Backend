@@ -8,6 +8,7 @@ class LightningPrize(BaseModel):
     kind: Literal["point", "ticket", "avatar_voucher", "goods"]
     amount: int
     name: str
+    image_url: Optional[str] = None   # 실물 상품 사진 (없으면 화면이 종류별 아이콘)
 
 
 class LightningGameResponse(BaseModel):
@@ -23,7 +24,9 @@ class LightningGameResponse(BaseModel):
 
 class LightningStatusResponse(BaseModel):
     entry_fee: int
-    prizes: list[LightningPrize]
+    prizes: list[LightningPrize]                   # 7단계가 다 등록되기 전에는 빈 목록
+    open: bool = True                              # 새 판을 시작할 수 있는지 (상품 등록 · 재고)
+    closed_reason: Optional[str] = None            # 못 열 때 안내 문구
     game: Optional[LightningGameResponse] = None   # 진행 중인 판 (없으면 null)
     balance: Optional[int] = None                  # 내 쌀포인트 (로그인 안 했으면 null)
 

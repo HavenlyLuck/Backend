@@ -4,7 +4,7 @@
 
 응모 취소 · 상점 구매 취소는 응모/보관함 행을 지우므로, 카드 결제는 남아 있는 결제(payments)를 기준으로 센다.
   sales[].status — pending(아직 확정 전) / confirmed(확정) / refunded(취소·환불)
-  outflows[] — 실물이 나간 기록. 상점 반품 · 보관 기한 전환 · 재고로 되돌리기(reclaim)는 quantity 음수,
+  outflows[] — 실물이 나간 기록 (컨텐츠 실제 상품 당첨은 reason content_prize, 회차 없음). 상점 반품 · 보관 기한 전환 · 재고로 되돌리기(reclaim)는 quantity 음수,
               재고 조정(adjust)은 −조정 수량 (줄이면 출고 +, 늘리면 −)
   sales[].storage_items · rounds[].winner_storage_item — 그 판매로 보관함에 들어간 상품 (관리자 "재고로 되돌리기" 대상)
 DB 시각은 UTC라 한국 날짜 범위를 UTC로 바꿔서 거른다.
@@ -32,6 +32,13 @@ KST = timedelta(hours=9)
 REFUNDED_PAYMENT = ("cancel_requested", "cancelled", "cancel_failed")
 STORE_RETURN_REASON = "보관함에서 구매 취소"   # crud/storage.cancel_store_purchase가 남기는 사유
 LAST_ONE_GRADE = "라스트원"
+
+
+CONTENT_SOURCES = inventory_crud.CONTENT_SOURCES
+
+
+def _content_name(item: StorageItem) -> str:
+    return f"[{CONTENT_SOURCES[item.source]}] {item.prize_name or '상품'}"
 
 
 # 보관함 상품 요약 — 관리자 "재고로 되돌리기" 버튼용
@@ -283,6 +290,10 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
         elif item.source == "store" and store and store.pay_type == "ssal":
             outflows.append({**base, "round_id": f"store-{store.store_product_id}", "reason": "ssal_shop",
                              "catalog_item_id": store_catalog(store, store.store_product_id), "item_name": store.product_name})
+        elif item.source in CONTENT_SOURCES and item.catalog_item_id:
+            # 컨텐츠(번개 피하기 · 아이디어 공모전) 실제 상품 당첨 — 회차 없음
+            outflows.append({**base, "round_id": None, "reason": "content_prize",
+                             "catalog_item_id": item.catalog_item_id, "item_name": _content_name(item)})
     # 보관 기한이 지나 쌀포인트로 바뀐 상품 — 당첨·뽑기 때 나간 물건이 회사에 남으니 음수 (바뀐 시각 기준)
     converted = (
         db.query(StorageItem, RaffleProduct, KujiSet, KujiPrize)
@@ -293,6 +304,10 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
         .all()
     )
     for item, raffle, kuji, prize in converted:
+        if item.source in CONTENT_SOURCES and item.catalog_item_id:
+            outflows.append({"at": item.converted_at, "round_id": None, "catalog_item_id": item.catalog_item_id,
+                             "item_name": _content_name(item), "quantity": -item.quantity, "reason": "storage_convert"})
+            continue
         if item.source == "raffle" and raffle:
             round_id = f"raffle-{raffle.raffle_product_id}"
             catalog = raffle.catalog_item_id or links.get(("raffle", raffle.raffle_product_id))
@@ -320,6 +335,10 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
         .all()
     )
     for item, raffle, store in reclaimed:
+        if item.source in CONTENT_SOURCES and item.catalog_item_id:
+            outflows.append({"at": item.reclaimed_at, "round_id": None, "catalog_item_id": item.catalog_item_id,
+                             "item_name": _content_name(item), "quantity": -item.quantity, "reason": "reclaim"})
+            continue
         if item.source == "raffle" and raffle:
             round_key = ("raffle", raffle.raffle_product_id)
             catalog = raffle.catalog_item_id or links.get(("raffle", raffle.raffle_product_id))

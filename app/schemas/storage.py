@@ -4,7 +4,7 @@ from typing import Optional, Literal
 
 class StorageItemResponse(BaseModel):
     storage_item_id: int
-    source: Literal["raffle", "store", "kuji", "lightning"]
+    source: Literal["raffle", "store", "kuji", "lightning", "idea_contest"]
     raffle_product_id: Optional[int] = None
     store_product_id: Optional[int] = None
     kuji_set_id: Optional[int] = None

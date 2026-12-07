@@ -1,5 +1,5 @@
 from datetime import date, datetime
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel
 
@@ -30,9 +30,14 @@ class IdeaAdminEntryResponse(IdeaEntryResponse):
     hidden: bool
 
 
+# 등수별 상품 — 관리자 "상품 게시 > 컨텐츠"에서 등록 (crud/content_prize.py). ssal_ticket은 쌀 응모권 상품일 때 장수(아니면 0)
 class IdeaPrize(BaseModel):
     rank: int
     ssal_ticket: int
+    kind: Literal["point", "ticket", "goods", "avatar_voucher"] = "ticket"
+    amount: int = 0
+    name: str = ""
+    image_url: Optional[str] = None
 
 
 class IdeaWinnersWeek(BaseModel):
