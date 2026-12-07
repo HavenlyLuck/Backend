@@ -14,6 +14,14 @@ class LedgerKujiPrize(BaseModel):
     point_amount: Optional[int] = None
 
 
+# 판매 · 회차에 붙는 보관함 상품 — 관리자 "재고로 되돌리기" 대상
+class LedgerStorageItem(BaseModel):
+    storage_item_id: int
+    name: str
+    quantity: int
+    status: Literal["ready", "requested", "shipped", "converted", "reclaimed"]
+
+
 # 판매 한 줄 — 개인정보 없이 user_id만
 class LedgerSale(BaseModel):
     id: str
@@ -28,16 +36,19 @@ class LedgerSale(BaseModel):
     amount_ssal: int                 # 쓴 쌀포인트 (쌀포인트 상점 · 카드 상점 할인)
     status: Literal["pending", "confirmed", "refunded"]
     prizes: Optional[list[LedgerKujiPrize]] = None   # kind=kuji만: 이 결제로 나간 상 (환불된 결제는 빈 목록)
+    storage_items: Optional[list[LedgerStorageItem]] = None   # store_cash · store_ssal만: 이 판매로 보관함에 들어간 상품
 
 
-# 물건이 나간 기록 — 반품은 quantity 음수
+# 물건이 나간 기록 — 반품 · 보관 기한 전환 · 재고로 되돌리기는 quantity 음수, 재고 조정은 −조정 수량
 class LedgerOutflow(BaseModel):
     at: datetime
     round_id: Optional[str] = None
     catalog_item_id: Optional[int] = None
     item_name: str
     quantity: int
-    reason: Literal["raffle_win", "kuji_prize", "kuji_last_one", "store_sale", "ssal_shop", "storage_convert", "return"]
+    reason: Literal["raffle_win", "kuji_prize", "kuji_last_one", "store_sale", "ssal_shop", "storage_convert", "return", "reclaim", "adjust"]
+    adjust_reason: Optional[Literal["damaged", "lost", "count", "giveaway", "other"]] = None   # reason=adjust만
+    memo: Optional[str] = None                                                                 # reason=adjust만
 
 
 class LedgerRoundItem(BaseModel):
@@ -59,6 +70,7 @@ class LedgerRound(BaseModel):
     created_at: Optional[datetime] = None
     closed_at: Optional[datetime] = None
     items: list[LedgerRoundItem]
+    winner_storage_item: Optional[LedgerStorageItem] = None   # kind=raffle · completed만: 당첨 상품의 보관함 줄
 
 
 class LedgerPurchase(BaseModel):

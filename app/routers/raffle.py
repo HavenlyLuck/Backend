@@ -10,7 +10,7 @@ from app.models.user import User
 from app.schemas.raffle import (
     RaffleProductResponse, RaffleEntryResponse, MyRaffleEntryResponse, RaffleEntrantResponse,
     RaffleDrawCastResponse, RaffleEntryCancelRequest, RaffleEntryCancelResponse,
-    RaffleEntryCreateResponse, FreeTicketEntryRequest,
+    RaffleEntryCreateResponse, FreeTicketEntryRequest, RaffleProductUpdate,
 )
 from app.services.cloudinary import upload_image
 from app.crud import raffle as raffle_crud
@@ -56,6 +56,23 @@ def create_raffle_product(
     except inventory_crud.InventoryError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# 게시 응모 고치기 (관리자) — 보내지 않은 칸은 그대로. 가격 · 마감 기한은 응모권 0장 · open일 때만
+@router.patch("/{raffle_product_id}", response_model=RaffleProductResponse)
+def update_raffle_product(
+    raffle_product_id: int,
+    payload: RaffleProductUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    try:
+        product = raffle_crud.update_raffle_product(db, raffle_product_id, payload.model_dump(exclude_unset=True))
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except raffle_crud.RaffleUpdateError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return _raffle_detail(db, product)
 
 
 # 관리자 응모 취소 — 매진 전에만. 응모권 결제는 전액 환불(포트원 취소, 실패하면 주기 작업이 다시 시도)

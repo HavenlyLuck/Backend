@@ -140,3 +140,12 @@ class RaffleEntryCancelResponse(BaseModel):
 # 보관함 무료 응모권으로 응모 — ticket_count장 사용
 class FreeTicketEntryRequest(BaseModel):
     ticket_count: int = 1
+
+
+# 게시 응모 고치기 — 보낸 칸만 바꾼다 (description은 null로 보내면 지운다).
+# price_krw · duration_days는 응모권이 한 장도 안 팔렸고 open일 때만 (crud/raffle.update_raffle_product)
+class RaffleProductUpdate(BaseModel):
+    product_name: Optional[str] = None
+    description: Optional[str] = None
+    price_krw: Optional[int] = None
+    duration_days: Optional[int] = None

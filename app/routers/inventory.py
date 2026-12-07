@@ -10,6 +10,7 @@ from app.core.dependencies import get_current_admin
 from app.models.user import User
 from app.schemas.inventory import (
     InventoryItemResponse, InventoryItemDetailResponse, InventoryItemUpdate, InventoryReceiptResponse, InventoryReceiptUpdate,
+    InventoryAdjustmentCreate,
 )
 from app.services.cloudinary import upload_image
 from app.crud import inventory as inventory_crud
@@ -190,3 +191,20 @@ def delete_receipt(receipt_id: int, db: Session = Depends(get_db), admin: User =
         raise HTTPException(status_code=400, detail=str(e))
     if not found:
         raise HTTPException(status_code=404, detail="입고 기록을 찾을 수 없습니다")
+
+
+# 재고 조정 — 파손 · 분실 · 실사 차이 · 증정 · 기타. 입고 기록 · 평균 단가는 그대로 두고 재고 수량만 맞춘다.
+# 처리한 관리자 · 시각과 함께 저장하고, 장부 outflows에 reason "adjust"로 나간다. 반환: 그 품목 상세 (조정 기록 포함)
+@router.post("/adjustments", response_model=InventoryItemDetailResponse, status_code=201)
+def create_adjustment(
+    payload: InventoryAdjustmentCreate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    try:
+        inventory_crud.create_adjustment(db, payload.item_id, payload.quantity, payload.reason, payload.memo, admin.user_id)
+    except inventory_crud.InventoryError as e:
+        db.rollback()
+        status = 404 if "찾을 수 없" in str(e) else 400
+        raise HTTPException(status_code=status, detail=str(e))
+    return inventory_crud.get_item_detail(db, payload.item_id)

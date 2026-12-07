@@ -18,6 +18,30 @@ class InventoryReceiptResponse(BaseModel):
         from_attributes = True
 
 
+AdjustReason = Literal["damaged", "lost", "count", "giveaway", "other"]
+
+
+# 재고 조정 기록 — quantity: + 늘림 / − 줄임
+class InventoryAdjustmentResponse(BaseModel):
+    adjustment_id: int
+    item_id: int
+    quantity: int
+    reason: AdjustReason
+    memo: Optional[str] = None
+    admin_id: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class InventoryAdjustmentCreate(BaseModel):
+    item_id: int
+    quantity: int            # ± 정수, 0 아님
+    reason: AdjustReason
+    memo: Optional[str] = None   # reason이 other면 필수
+
+
 class InventoryAllocationResponse(BaseModel):
     product_type: Literal["raffle", "kuji", "store"]
     product_id: int
@@ -35,7 +59,8 @@ class InventoryItemResponse(BaseModel):
     total_received: int
     reserved: int
     sold: int
-    available: int
+    adjusted: int = 0           # 재고 조정 합계 (±) — available에 이미 더해져 있다
+    available: int              # = total_received − reserved − sold + adjusted
     avg_unit_cost: int
     last_received_at: Optional[date] = None
     posted_in: list[str] = []   # 목록에서만: 지금 판매 중인 곳 ("응모", "상점(일반)", "상점(쌀포인트)", "쿠지") — 비면 아무 데도 안 올라감
@@ -43,6 +68,7 @@ class InventoryItemResponse(BaseModel):
 
 class InventoryItemDetailResponse(InventoryItemResponse):
     receipts: list[InventoryReceiptResponse]
+    adjustments: list[InventoryAdjustmentResponse] = []   # 재고 조정 기록 (최근 것부터)
     allocations: list[InventoryAllocationResponse]
 
 

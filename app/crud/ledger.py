@@ -4,7 +4,9 @@
 
 응모 취소 · 상점 구매 취소는 응모/보관함 행을 지우므로, 카드 결제는 남아 있는 결제(payments)를 기준으로 센다.
   sales[].status — pending(아직 확정 전) / confirmed(확정) / refunded(취소·환불)
-  outflows[] — 실물이 나간 기록. 상점 반품은 quantity 음수
+  outflows[] — 실물이 나간 기록. 상점 반품 · 보관 기한 전환 · 재고로 되돌리기(reclaim)는 quantity 음수,
+              재고 조정(adjust)은 −조정 수량 (줄이면 출고 +, 늘리면 −)
+  sales[].storage_items · rounds[].winner_storage_item — 그 판매로 보관함에 들어간 상품 (관리자 "재고로 되돌리기" 대상)
 DB 시각은 UTC라 한국 날짜 범위를 UTC로 바꿔서 거른다.
 """
 from collections import defaultdict
@@ -15,7 +17,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models.free_ticket import FreeTicket
-from app.models.inventory import InventoryItem, InventoryReceipt
+from app.models.inventory import InventoryAdjustment, InventoryItem, InventoryReceipt
 from app.models.kuji import KujiPrize, KujiSet, KujiTicket
 from app.models.payment import Payment
 from app.models.point import PointTransaction
@@ -30,6 +32,12 @@ KST = timedelta(hours=9)
 REFUNDED_PAYMENT = ("cancel_requested", "cancelled", "cancel_failed")
 STORE_RETURN_REASON = "보관함에서 구매 취소"   # crud/storage.cancel_store_purchase가 남기는 사유
 LAST_ONE_GRADE = "라스트원"
+
+
+# 보관함 상품 요약 — 관리자 "재고로 되돌리기" 버튼용
+def _storage_ref(item: StorageItem, name: Optional[str]) -> dict:
+    return {"storage_item_id": item.storage_item_id, "name": name or "(삭제된 상품)", "quantity": item.quantity,
+            "status": item.status}
 
 
 def _utc_range(start: date, end: date) -> tuple[datetime, datetime]:
@@ -107,6 +115,18 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
         .filter(StorageItem.shipping_payment_id.in_(shipping_ids), StorageItem.status == "shipped")
     } if shipping_ids else set()
 
+    # 카드 상점 결제로 보관함에 들어간 상품 (구매 취소하면 행이 지워져 빈 목록)
+    store_pay_ids = [p.payment_id for p in payments if p.order_type == "store_purchase"]
+    items_by_payment: dict[str, list[dict]] = defaultdict(list)
+    if store_pay_ids:
+        for item, s in (
+            db.query(StorageItem, StoreProduct)
+            .outerjoin(StoreProduct, StorageItem.store_product_id == StoreProduct.store_product_id)
+            .filter(StorageItem.payment_id.in_(store_pay_ids), StorageItem.source == "store")
+            .order_by(StorageItem.storage_item_id)
+        ):
+            items_by_payment[item.payment_id].append(_storage_ref(item, s.product_name if s else None))
+
     kuji_prizes = _kuji_prizes_by_payment(db, [p for p in payments if p.order_type == "kuji_draw" and p.status not in REFUNDED_PAYMENT], kujis)
 
     def store_catalog(s: Optional[StoreProduct], store_id: int) -> Optional[int]:
@@ -137,7 +157,8 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
             s = stores.get(p.target_id)
             round_keys.add(("store", p.target_id))
             row.update(kind="store_cash", round_id=f"store-{p.target_id}", title=s.product_name if s else p.order_name,
-                       amount_ssal=p.point_used or 0, status="refunded" if refunded else "confirmed")
+                       amount_ssal=p.point_used or 0, status="refunded" if refunded else "confirmed",
+                       storage_items=items_by_payment.get(p.payment_id, []))
             # 실제로 보관함에 들어간 구매(지급 성공)만 물건이 나간다 — 지급 실패로 바로 환불된 결제는 빼고, 반품은 아래에서
             delivered = p.status == "paid" or (p.cancel_reason or "").startswith(STORE_RETURN_REASON)
             if delivered:
@@ -194,6 +215,7 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
             "id": f"storage-{item.storage_item_id}", "at": item.created_at, "kind": "store_ssal",
             "round_id": f"store-{s.store_product_id}", "title": s.product_name, "user_id": item.user_id, "pay": "ssal",
             "tickets": item.quantity, "amount_krw": 0, "amount_ssal": item.amount_spent or 0, "status": "confirmed",
+            "storage_items": [_storage_ref(item, s.product_name)],
         })
 
     # ── 쌀포인트 상점 — 쿠폰(쌀 응모권). 한 번에 산 장수가 같은 시각 · 같은 사람으로 묶인다 ──
@@ -228,7 +250,7 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
                 "round_id": f"store-{store_id}" if store_id is not None else None,
                 "title": s.product_name if s else "쌀 응모권", "user_id": user_id, "pay": "ssal", "tickets": len(tickets),
                 "amount_krw": 0, "amount_ssal": spent.get((user_id, first), (s.price * len(tickets)) if s else 0),
-                "status": "confirmed",
+                "status": "confirmed", "storage_items": [],
             })
 
     # ── 물건 나감 — 응모 당첨 · 쿠지 · 쌀포인트 상점 (보관함에 들어간 시각). 카드 상점은 위에서 결제로 셌다 ──
@@ -288,6 +310,38 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
         round_keys.add((round_id.split("-")[0], int(round_id.split("-")[1])))
         outflows.append({"at": item.converted_at, "round_id": round_id, "catalog_item_id": catalog,
                          "item_name": name, "quantity": -item.quantity, "reason": "storage_convert"})
+
+    # 재고로 되돌린 상품 — 당첨 · 구매 때 나간 물건이 회사에 남으니 음수 (되돌린 시각 기준)
+    reclaimed = (
+        db.query(StorageItem, RaffleProduct, StoreProduct)
+        .outerjoin(RaffleProduct, StorageItem.raffle_product_id == RaffleProduct.raffle_product_id)
+        .outerjoin(StoreProduct, StorageItem.store_product_id == StoreProduct.store_product_id)
+        .filter(StorageItem.status == "reclaimed", StorageItem.reclaimed_at >= lo, StorageItem.reclaimed_at < hi)
+        .all()
+    )
+    for item, raffle, store in reclaimed:
+        if item.source == "raffle" and raffle:
+            round_key = ("raffle", raffle.raffle_product_id)
+            catalog = raffle.catalog_item_id or links.get(("raffle", raffle.raffle_product_id))
+            name = raffle.product_name
+        elif item.source == "store" and store:
+            round_key = ("store", store.store_product_id)
+            catalog = store_catalog(store, store.store_product_id)
+            name = store.product_name
+        else:
+            continue
+        round_keys.add(round_key)
+        outflows.append({"at": item.reclaimed_at, "round_id": f"{round_key[0]}-{round_key[1]}", "catalog_item_id": catalog,
+                         "item_name": name, "quantity": -item.quantity, "reason": "reclaim"})
+
+    # 재고 조정 — 줄이면 출고(+), 늘리면 −. 입고 · 평균 단가와는 별개
+    for adj, item_name in (
+        db.query(InventoryAdjustment, InventoryItem.name)
+        .join(InventoryItem, InventoryItem.item_id == InventoryAdjustment.item_id)
+        .filter(InventoryAdjustment.created_at >= lo, InventoryAdjustment.created_at < hi)
+    ):
+        outflows.append({"at": adj.created_at, "round_id": None, "catalog_item_id": adj.item_id, "item_name": item_name,
+                         "quantity": -adj.quantity, "reason": "adjust", "adjust_reason": adj.reason, "memo": adj.memo})
 
     # 기간 안에 새로 연 회차도 넣는다
     for (rid,) in db.query(RaffleProduct.raffle_product_id).filter(RaffleProduct.created_at >= lo, RaffleProduct.created_at < hi):
@@ -384,7 +438,16 @@ def _rounds(db: Session, keys: set[tuple[str, int]], links: dict) -> list[dict]:
             .filter(RaffleEntry.raffle_product_id.in_(raffle_ids))
             .group_by(RaffleEntry.raffle_product_id)
         )
+        winner_items = {
+            item.raffle_product_id: _storage_ref(item, None)
+            for item in db.query(StorageItem).filter(
+                StorageItem.raffle_product_id.in_(raffle_ids), StorageItem.source == "raffle",
+            )
+        }
         for r in db.query(RaffleProduct).filter(RaffleProduct.raffle_product_id.in_(raffle_ids)):
+            winner = winner_items.get(r.raffle_product_id) if r.status == "completed" else None
+            if winner:
+                winner = {**winner, "name": r.product_name}
             rounds.append({
                 "round_id": f"raffle-{r.raffle_product_id}", "kind": "raffle", "title": r.product_name, "status": r.status,
                 "price": r.ticket_price, "tickets_total": r.total_slots,
@@ -395,6 +458,7 @@ def _rounds(db: Session, keys: set[tuple[str, int]], links: dict) -> list[dict]:
                     "grade": None, "catalog_item_id": r.catalog_item_id or links.get(("raffle", r.raffle_product_id)),
                     "name": r.product_name, "quantity": 1,
                 }],
+                "winner_storage_item": winner,
             })
 
     if ids["kuji"]:

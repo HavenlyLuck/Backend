@@ -7,7 +7,7 @@ from typing import Optional
 from app.core.config import (
     RAFFLE_TICKET_PRICE, RAFFLE_DRAW_DELAY_SECONDS, RAFFLE_DURATION_OVERRIDE_MINUTES,
     FUNDING_THRESHOLD_DIVISOR, FUNDING_DURATION_DAYS, FUNDING_RAFFLE_DURATION_DAYS, FUNDING_MIN_PRICE,
-    FUNDING_CANCEL_BAN_DAYS,
+    FUNDING_CANCEL_BAN_DAYS, RAFFLE_DURATION_DAYS_OPTIONS,
 )
 from app.models.raffle import RaffleProduct, RaffleEntry
 from app.models.payment import Payment
@@ -61,6 +61,57 @@ def create_raffle_product(
     db.flush()
     if inventory_item_id is not None:
         inventory_crud.add_link(db, inventory_item_id, "raffle", product.raffle_product_id)
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+class RaffleUpdateError(Exception):
+    pass
+
+
+# 게시 응모 고치기 — changes에 들어 있는 칸만 바꾼다. commit까지 한다.
+#  price_krw: 1,000원(응모권 가격) 단위, total_slots도 다시 계산 · duration_days: 1·3·7·14, 지금부터 ends_at 다시 계산
+#  → 둘 다 응모권이 0장이고 open일 때만 (상품 행을 잠근 뒤 세서 그 사이 응모가 끼어들지 않는다)
+def update_raffle_product(db: Session, raffle_product_id: int, changes: dict) -> RaffleProduct:
+    product = get_raffle_product_for_update(db, raffle_product_id)
+    if not product:
+        db.rollback()
+        raise LookupError("상품을 찾을 수 없습니다")
+    try:
+        if "product_name" in changes:
+            name = (changes["product_name"] or "").strip()
+            if not name:
+                raise RaffleUpdateError("상품명을 입력해주세요")
+            product.product_name = name[:200]
+        if "description" in changes:
+            product.description = (changes["description"] or "").strip() or None
+
+        price = changes.get("price_krw")
+        days = changes.get("duration_days")
+        price_changed = "price_krw" in changes and price != product.price_krw
+        if price_changed or "duration_days" in changes:
+            if product.status != "open":
+                raise RaffleUpdateError("판매 중인 응모만 가격 · 마감 기한을 바꿀 수 있어요")
+            if get_sold_ticket_count(db, raffle_product_id) > 0:
+                raise RaffleUpdateError("응모권이 이미 팔려서 가격 · 마감 기한을 바꿀 수 없어요")
+        if price_changed:
+            if price is None or price < RAFFLE_TICKET_PRICE or price % RAFFLE_TICKET_PRICE:
+                raise RaffleUpdateError(f"가격은 {RAFFLE_TICKET_PRICE:,}원 단위로 입력해주세요")
+            product.price_krw = price
+            product.total_slots = price // product.ticket_price
+        if "duration_days" in changes:
+            if days not in RAFFLE_DURATION_DAYS_OPTIONS:
+                raise RaffleUpdateError(f"응모 기간은 {', '.join(map(str, RAFFLE_DURATION_DAYS_OPTIONS))}일 중에서 선택해야 합니다")
+            now = datetime.now(timezone.utc).replace(tzinfo=None)
+            product.ends_at = now + (
+                timedelta(minutes=RAFFLE_DURATION_OVERRIDE_MINUTES)
+                if RAFFLE_DURATION_OVERRIDE_MINUTES is not None
+                else timedelta(days=days)
+            )
+    except RaffleUpdateError:
+        db.rollback()
+        raise
     db.commit()
     db.refresh(product)
     return product

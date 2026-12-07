@@ -121,3 +121,10 @@ class KujiRecentWin(BaseModel):
     is_last_one: bool
     winner_nickname: Optional[str] = None
     drawn_at: datetime              # 뽑은 시각 (UTC)
+
+
+# 게시 쿠지 고치기 — 보낸 칸만 바꾼다 (description은 null로 보내면 지운다). ticket_price는 한 장도 안 뽑혔고 open일 때만
+class KujiSetUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    ticket_price: Optional[int] = None
