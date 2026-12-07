@@ -9,7 +9,7 @@ from app.core.dependencies import get_current_admin, get_current_user, get_optio
 from app.models.user import User
 from app.schemas.store import (
     STORE_CATEGORIES, StoreCategory, StoreProductResponse, StoreProductDetailResponse,
-    StorePurchaseRequest, StorePurchaseResponse, StoreStockUpdate,
+    StorePurchaseRequest, StorePurchaseResponse, StoreStockUpdate, StoreProductInfoUpdate,
 )
 from app.schemas.raffle import RaffleEntryCreateResponse, FreeTicketEntryRequest
 from app.services.cloudinary import upload_image
@@ -34,7 +34,8 @@ def create_store_product(
     image: Optional[UploadFile] = File(None),
     inventory_item_id: Optional[int] = Form(None),
     funding_disabled: bool = Form(False),
-    # 한정 상품은 없앴다 (2026-12) — 예전 화면이 보내도 받기만 하고 항상 일반(개수 없이 계속 판매)으로 올린다
+    # limited(한정): 올린 개수(stock)만큼 팔고 다 팔리면 매진 / regular(일반): 개수 없이 계속 판매 (stock 0)
+    # 프론트 규칙 — 결제 상점 전부 · 쌀포인트 상점 goods는 한정, 쌀포인트 상점 avatar · coupon은 일반
     sale_mode: Literal["limited", "regular"] = Form("regular"),
     catalog_item_id: Optional[int] = Form(None),                   # 등록 상품 연결 (재고 확인·묶기 없음, 장부용)
     db: Session = Depends(get_db),
@@ -44,6 +45,8 @@ def create_store_product(
         raise HTTPException(status_code=400, detail="가격은 0보다 커야 합니다")
     if stock < 0:
         raise HTTPException(status_code=400, detail="재고는 0 이상이어야 합니다")
+    if sale_mode == "limited" and stock < 1:
+        raise HTTPException(status_code=400, detail="한정 상품은 판매 수량을 1개 이상 입력해주세요")
     if category not in STORE_CATEGORIES[pay_type]:
         raise HTTPException(status_code=400, detail="해당 상점에서 사용할 수 없는 분류입니다")
 
@@ -57,11 +60,11 @@ def create_store_product(
             pay_type=pay_type,
             category=category,
             price=price,
-            stock=0,   # 일반 상품은 개수가 없다
+            stock=stock if sale_mode == "limited" else 0,   # 일반 상품은 개수가 없다
             image_url=image_url,
             inventory_item_id=inventory_item_id,
             funding_disabled=funding_disabled and pay_type == "cash",
-            sale_mode="regular",
+            sale_mode=sale_mode,
             catalog_item_id=catalog_item_id,
         )
     except inventory_crud.InventoryError as e:
@@ -69,7 +72,7 @@ def create_store_product(
         raise HTTPException(status_code=400, detail=str(e))
 
 
-# 상점 판매 수량 조정 (관리자) — 줄이면 줄인 만큼 재고로 돌아가고, 늘리면 재고에서 더 가져온다 (0 = 판매 종료)
+# 상점 판매 수량 조정 (관리자) — 0 = 판매 종료. 등록 상품 재고로 막지 않는다 (주문 후 매입 상품도 있음)
 @router.patch("/{store_product_id}", response_model=StoreProductResponse)
 def update_store_product_stock(
     store_product_id: int,
@@ -83,15 +86,34 @@ def update_store_product_stock(
     if not product:
         db.rollback()
         raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다")
-    try:
-        inventory_crud.check_store_stock_increase(db, store_product_id, payload.stock - product.stock)
-    except inventory_crud.InventoryError as e:
-        db.rollback()
-        raise HTTPException(status_code=400, detail=str(e))
     product.stock = payload.stock
     db.commit()
     db.refresh(product)
     return product
+
+
+# 게시 상품 정보 고치기 (관리자) — 보내지 않은 칸은 그대로. 응모 전환 모금이 진행 중이면 가격은 못 바꾼다
+@router.patch("/{store_product_id}/info", response_model=StoreProductResponse)
+def update_store_product_info(
+    store_product_id: int,
+    payload: StoreProductInfoUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    product = store_crud.get_store_product_for_update(db, store_product_id)
+    if not product or product.deleted_at is not None:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다")
+    try:
+        store_crud.update_store_product_info(db, product, payload.model_dump(exclude_unset=True))
+    except store_crud.StoreUpdateError as e:
+        db.rollback()
+        raise HTTPException(status_code=400, detail=str(e))
+    db.commit()
+    db.refresh(product)
+    return StoreProductResponse.model_validate(product).model_copy(update={
+        "funding_active": product.store_product_id in store_crud.get_funding_store_product_ids(db, [product.store_product_id]),
+    })
 
 
 # 품절 상품 삭제 (관리자) — 구매 내역(보관함)이 상품을 참조하므로 행은 남기고 목록·상세에서 숨긴다

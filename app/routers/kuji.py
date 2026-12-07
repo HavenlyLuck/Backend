@@ -10,6 +10,7 @@ from app.core.config import KUJI_TICKET_PRICE, KUJI_MAX_TICKETS, KUJI_MAX_DRAW
 from app.core.dependencies import get_current_admin
 from app.models.user import User
 from app.schemas.kuji import (
+    KujiSetUpdate,
     KujiPrizeCreate, KujiSetResponse, KujiSetAdminResponse, KujiBoardResponse, KujiDrawnTicket,
     KujiDrawResponse, KujiDrawnPrize, KujiLastOnePrize, KujiRecentWin,
 )
@@ -136,6 +137,45 @@ def _create_kuji(db, admin, title, description, image_url, ticket_price, items, 
 
 
 # 쿠지 판매 종료 (관리자) — 이미 뽑힌 제비는 그대로, 안 뽑힌 상품·라스트원상은 재고로 돌아간다(crud/inventory.py)
+# 게시 쿠지 고치기 (관리자) — 보내지 않은 칸은 그대로. 1장 가격은 한 장도 안 뽑혔고 판매 중일 때만
+@router.patch("/{kuji_set_id}", response_model=KujiSetAdminResponse)
+def update_kuji_set(
+    kuji_set_id: int,
+    payload: KujiSetUpdate,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    changes = payload.model_dump(exclude_unset=True)
+    kuji = kuji_crud.get_kuji_set_for_update(db, kuji_set_id)
+    if not kuji:
+        db.rollback()
+        raise HTTPException(status_code=404, detail="쿠지를 찾을 수 없습니다")
+
+    def reject(message: str):
+        db.rollback()
+        raise HTTPException(status_code=400, detail=message)
+
+    if "title" in changes:
+        title = (changes["title"] or "").strip()
+        if not title:
+            reject("쿠지 이름을 입력해주세요")
+        kuji.title = title[:200]
+    if "description" in changes:
+        kuji.description = (changes["description"] or "").strip() or None
+    if "ticket_price" in changes and changes["ticket_price"] != kuji.ticket_price:
+        price = changes["ticket_price"]
+        if price is None or price <= 0:
+            reject("1장 가격은 0보다 커야 합니다")
+        if kuji.status != "open":
+            reject("판매 중인 쿠지만 1장 가격을 바꿀 수 있어요")
+        if kuji.remaining_tickets < kuji.total_tickets:
+            reject("이미 뽑힌 제비가 있어서 1장 가격을 바꿀 수 없어요")
+        kuji.ticket_price = price
+    db.commit()
+    db.refresh(kuji)
+    return kuji
+
+
 @router.post("/{kuji_set_id}/close", response_model=KujiSetAdminResponse)
 def close_kuji_set(kuji_set_id: int, db: Session = Depends(get_db), admin: User = Depends(get_current_admin)):
     kuji = kuji_crud.get_kuji_set_for_update(db, kuji_set_id)

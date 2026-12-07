@@ -101,7 +101,8 @@ def get_admin_shipping_items(
     return storage_crud.get_admin_shipping_items(db, status)
 
 
-# 관리자 발송 처리 — 같은 박스로 보낸 상품들에 택배사 · 송장번호를 넣고 발송 완료로 바꾼다
+# 관리자 발송 처리 — 같은 박스로 보낸 상품들에 택배사 · 송장번호를 넣고 발송 완료로 바꾼다.
+# 택배사가 "직접 전달"이면 송장번호 없이 받고, 알림톡 · 배송 조회 없이 바로 배송 완료(delivered_at = 지금)
 @router.post("/admin/ship", response_model=list[AdminShippingItemResponse])
 def mark_items_shipped(
     payload: AdminShipRequest,
@@ -113,7 +114,8 @@ def mark_items_shipped(
     tracking_number = payload.tracking_number.strip()
     if not ids:
         raise HTTPException(status_code=400, detail="발송 처리할 상품을 선택해주세요")
-    if not carrier or not tracking_number:
+    direct = carrier == storage_crud.DIRECT_HANDOFF   # 직접 전달은 송장번호 없이 받는다
+    if not carrier or (not tracking_number and not direct):
         raise HTTPException(status_code=400, detail="택배사와 송장번호를 입력해주세요")
 
     items = storage_crud.get_items_for_update(db, list(ids))
@@ -126,3 +128,20 @@ def mark_items_shipped(
 
     storage_crud.mark_shipped(db, items, carrier[:30], tracking_number[:50])
     return storage_crud.get_admin_shipping_items(db, "shipped")
+
+
+# 재고로 되돌리기 (관리자) — 보관 중(ready)인 응모 당첨 · 상점 구매 상품을 고객 보관함에서 빼고 등록 상품 재고로 돌린다.
+# 쿠지는 거절. 결제 · 쌀포인트 · 상점 게시 수량은 그대로 (app/crud/storage.reclaim_item)
+@router.post("/admin/{storage_item_id}/reclaim", response_model=StorageItemResponse)
+def reclaim_storage_item(
+    storage_item_id: int,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    try:
+        storage_crud.reclaim_item(db, storage_item_id, admin.user_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except storage_crud.ReclaimError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return storage_crud.get_storage_item_dict(db, storage_item_id)

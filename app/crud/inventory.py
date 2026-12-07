@@ -5,7 +5,7 @@ from typing import Optional
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
-from app.models.inventory import InventoryItem, InventoryReceipt, InventoryLink
+from app.models.inventory import InventoryItem, InventoryReceipt, InventoryLink, InventoryAdjustment
 from app.models.raffle import RaffleProduct
 from app.models.store import StoreProduct
 from app.models.kuji import KujiSet, KujiPrize
@@ -13,7 +13,7 @@ from app.models.storage import StorageItem
 
 """
 재고 수량은 세 칸으로 나뉜다 (등록하면 묶이고, 팔리면 빠진다):
-  available(재고) — 아직 아무 상품에도 안 올린 것 = 입고 합계 − 판매 중 − 판매 완료
+  available(재고) — 아직 아무 상품에도 안 올린 것 = 입고 합계 − 판매 중 − 판매 완료 + 재고 조정(adjusted, ±)
   reserved(판매 중) — 상품에 걸려 있는 것
   sold(판매 완료) — 팔려서 나간 것
 판매 중 · 판매 완료는 저장하지 않고 연결된 상품의 지금 상태에서 계산한다.
@@ -39,13 +39,17 @@ def _owner(catalog_item_id: Optional[int], link_map: dict, product_type: str, pr
     return catalog_item_id or link_map.get((product_type, product_id))
 
 
+# 물건이 회사에 남는 보관함 상태 — 보관 기한이 지나 쌀 응모권으로 바뀜 · 관리자가 재고로 되돌림
+KEPT_STATUSES = ("converted", "reclaimed")
+
+
 def _converted(db: Session, column, ids, *extra) -> dict[int, int]:
-    """보관 기한이 지나 쌀 응모권으로 바뀐 보관함 수량 (물건이 회사에 남는다) — column 값별 합계"""
+    """보관 기한 전환 · 재고로 되돌리기로 회사에 남은 보관함 수량 — column 값별 합계"""
     if not ids:
         return {}
     return {
         k: int(n or 0) for k, n in db.query(column, func.sum(StorageItem.quantity))
-        .filter(column.in_(ids), StorageItem.status == "converted", *extra)
+        .filter(column.in_(ids), StorageItem.status.in_(KEPT_STATUSES), *extra)
         .group_by(column)
     }
 
@@ -53,8 +57,8 @@ def _converted(db: Session, column, ids, *extra) -> dict[int, int]:
 def _product_usage(db: Session, item_ids) -> dict[int, list[dict]]:
     """품목 id → 그 품목으로 올린 상품들의 [{reserved, sold, product_type(raffle|kuji|store), product_id, product_name}]
 
-    sold(나간 수)는 장부 outflows 합계와 같다 — 응모 당첨 1 · 쿠지 실물 상 뽑힌 수 · 라스트원 1 · 상점 보관함 수량에서
-    보관 기한이 지나 쌀 응모권으로 바뀐 것을 뺀다 (보관함에서 구매 취소한 상품은 보관함 행이 지워져 이미 빠져 있다).
+    sold(나간 수)는 장부 outflows 합계(재고 조정 제외)와 같다 — 응모 당첨 1 · 쿠지 실물 상 뽑힌 수 · 라스트원 1 · 상점 보관함 수량에서
+    보관 기한이 지나 쌀 응모권으로 바뀐 것과 관리자가 재고로 되돌린 것을 뺀다 (보관함에서 구매 취소한 상품은 보관함 행이 지워져 이미 빠져 있다).
     reserved(판매 중)는 진행 중인 응모 1 · 진행 중인 쿠지 판의 남은 실물 상 · 한정 상점 상품의 stock. 일반 판매는 0
     """
     ids = {i for i in item_ids if i is not None}
@@ -95,7 +99,7 @@ def _product_usage(db: Session, item_ids) -> dict[int, list[dict]]:
     store_ids = [p.store_product_id for _, p in stores]
     sold = {
         k: int(n or 0) for k, n in db.query(StorageItem.store_product_id, func.sum(StorageItem.quantity))
-        .filter(StorageItem.store_product_id.in_(store_ids), StorageItem.source == "store", StorageItem.status != "converted")
+        .filter(StorageItem.store_product_id.in_(store_ids), StorageItem.source == "store", StorageItem.status.notin_(KEPT_STATUSES))
         .group_by(StorageItem.store_product_id)
     } if store_ids else {}
     for owner, p in stores:
@@ -161,6 +165,15 @@ def _summaries(db: Session, items: list[InventoryItem], with_detail: bool = Fals
     for r in db.query(InventoryReceipt).filter(InventoryReceipt.item_id.in_(ids)):
         receipts[r.item_id].append(r)
     usage = _product_usage(db, ids)
+    adjusted = {
+        item_id: int(n or 0) for item_id, n in db.query(InventoryAdjustment.item_id, func.sum(InventoryAdjustment.quantity))
+        .filter(InventoryAdjustment.item_id.in_(ids)).group_by(InventoryAdjustment.item_id)
+    }
+    adjustments: dict[int, list[InventoryAdjustment]] = defaultdict(list)
+    if with_detail:
+        for a in db.query(InventoryAdjustment).filter(InventoryAdjustment.item_id.in_(ids)) \
+                .order_by(InventoryAdjustment.created_at.desc(), InventoryAdjustment.adjustment_id.desc()):
+            adjustments[a.item_id].append(a)
 
     result = []
     for item in items:
@@ -170,6 +183,7 @@ def _summaries(db: Session, items: list[InventoryItem], with_detail: bool = Fals
         total = sum(r.quantity for r in bought)
         reserved = sum(u["reserved"] for u in used)
         sold = sum(u["sold"] for u in used)
+        adj = adjusted.get(item.item_id, 0)
         data = {
             "item_id": item.item_id,
             "name": item.name,
@@ -179,13 +193,15 @@ def _summaries(db: Session, items: list[InventoryItem], with_detail: bool = Fals
             "total_received": total,
             "reserved": reserved,
             "sold": sold,
+            "adjusted": adj,
             # 자르지 않는다 — 일반 판매는 재고가 없어도 주문을 받으므로 모자란 만큼 음수로 보인다
-            "available": total - reserved - sold,
+            "available": total - reserved - sold + adj,
             "avg_unit_cost": average_cost(bought),
             "last_received_at": max((r.received_at for r in bought), default=None),
         }
         if with_detail:
             data["receipts"] = sorted(rs, key=lambda r: (r.received_at, r.receipt_id), reverse=True)
+            data["adjustments"] = adjustments[item.item_id]
             data["allocations"] = [
                 {k: u[k] for k in ("product_type", "product_id", "product_name", "reserved", "sold")} for u in used
             ]
@@ -415,7 +431,7 @@ def _check_receipt_change(db: Session, receipt: InventoryReceipt, next_quantity:
     if next_quantity >= current:
         return
     s = _lock_item_summary(db, receipt.item_id)
-    used = s["reserved"] + s["sold"]
+    used = s["reserved"] + s["sold"] - s["adjusted"]
     if s["total_received"] - current + next_quantity < used:
         raise InventoryError(f"이 품목은 이미 {used}개를 상품에 올렸거나 팔았어요. 입고 합계가 {used}개보다 적어질 수 없습니다")
 
@@ -481,3 +497,28 @@ def get_purchases_total(db: Session, start: date, end: date) -> int:
         .scalar()
     )
     return int(total or 0)
+
+
+# ── 재고 조정 ──
+ADJUST_REASONS = ("damaged", "lost", "count", "giveaway", "other")
+
+
+# 재고 조정 저장 — 입고 기록 · 평균 단가는 그대로, 재고(available)에만 더한다. commit까지 한다
+def create_adjustment(db: Session, item_id: int, quantity: int, reason: str, memo: Optional[str], admin_id: int) -> InventoryAdjustment:
+    if not _active_item(db, item_id):
+        raise InventoryError("재고 품목을 찾을 수 없습니다")
+    if quantity == 0:
+        raise InventoryError("조정 수량은 0이 아니어야 합니다")
+    if reason not in ADJUST_REASONS:
+        raise InventoryError("조정 사유가 올바르지 않습니다")
+    memo = (memo or "").strip()[:255] or None
+    if reason == "other" and not memo:
+        raise InventoryError("기타 사유는 메모를 적어주세요")
+    adjustment = InventoryAdjustment(
+        item_id=item_id, quantity=quantity, reason=reason, memo=memo, admin_id=admin_id,
+        created_at=datetime.now(timezone.utc).replace(tzinfo=None),
+    )
+    db.add(adjustment)
+    db.commit()
+    db.refresh(adjustment)
+    return adjustment

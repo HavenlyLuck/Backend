@@ -46,6 +46,20 @@ class InventoryLink(Base):
     created_at   = Column(DateTime, server_default=func.now())
 
 
+# 재고 조정 — 입고 기록을 고치지 않고 실물 수량만 맞춘다 (파손 · 분실 · 실사 차이 · 증정).
+# quantity: + 늘림 / − 줄임 (0 아님). 입고 합계 · 평균 단가에는 안 들어가고 재고(available)에만 더한다.
+# 장부 outflows에는 reason "adjust", quantity = −조정 수량 (줄이면 출고 +) 으로 나간다 (crud/ledger.py)
+class InventoryAdjustment(Base):
+    __tablename__ = "inventory_adjustments"
+    adjustment_id = Column(Integer, primary_key=True, autoincrement=True)
+    item_id       = Column(Integer, ForeignKey("inventory_items.item_id"), nullable=False, index=True)
+    quantity      = Column(Integer, nullable=False)
+    reason        = Column(Enum("damaged", "lost", "count", "giveaway", "other", name="inventory_adjust_reason"), nullable=False)
+    memo          = Column(String(255), nullable=True)   # other면 필수
+    admin_id      = Column(Integer, ForeignKey("users.user_id"), nullable=False)
+    created_at    = Column(DateTime, nullable=False)
+
+
 # 부대비용 — 택배비 · 광고비처럼 물건 값이 아닌 돈
 class Expense(Base):
     __tablename__ = "expenses"

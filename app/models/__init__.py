@@ -11,10 +11,11 @@ from app.models.notice import Notice
 from app.models.kuji import KujiSet, KujiPrize, KujiTicket
 from app.models.payment import Payment
 from app.models.free_ticket import FreeTicket
-from app.models.inventory import InventoryItem, InventoryReceipt, InventoryLink, Expense
+from app.models.inventory import InventoryItem, InventoryReceipt, InventoryLink, InventoryAdjustment, Expense
 from app.models.privacy import WithdrawnUser, AdminAccessLog
 from app.models.wishlist import WishlistItem
 from app.models.auth_throttle import AuthThrottle
 from app.models.alimtalk import AlimtalkMessage
 from app.models.idea_contest import IdeaContestEntry, IdeaContestLike, IdeaContestWeek
 from app.models.attendance import AttendanceCheck
+from app.models.lightning import LightningGame

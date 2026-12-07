@@ -139,6 +139,8 @@ def _item_dict(item, raffle, store, kuji, prize) -> dict:
     product = raffle or store
     if item.source == "kuji":
         name, image_url = _kuji_item_name(kuji, prize)
+    elif item.source == "lightning":
+        name, image_url = f"번개 피하기 - {item.prize_name or '상품'}", None
     else:
         name = product.product_name if product else "(삭제된 상품)"
         image_url = product.image_url if product else None
@@ -182,7 +184,7 @@ def get_user_storage_items(db: Session, user_id: int) -> list[dict]:
     )
     rows = (
         _storage_query(db)
-        .filter(StorageItem.user_id == user_id, StorageItem.status != "converted")
+        .filter(StorageItem.user_id == user_id, StorageItem.status.notin_(["converted", "reclaimed"]))
         .filter(or_(StorageItem.source != "raffle", result_checked))
         .order_by(StorageItem.created_at.desc(), StorageItem.storage_item_id.desc())
         .all()
@@ -231,13 +233,25 @@ def get_items_for_update(db: Session, storage_item_ids: list[int]) -> list[Stora
     )
 
 
+# 택배 없이 직접 건네준 경우 — 송장번호 없이 받고, 배송 출발 알림톡 · 배송 조회 없이 바로 배송 완료.
+# 프론트(lib/shipping.ts)와 같은 값. 송장 칸에는 "-"를 넣어 둔다 (화면이 송장 칸이 있어야 "직접 전달"로 묶어 보여준다)
+DIRECT_HANDOFF = "직접 전달"
+DIRECT_HANDOFF_TRACKING = "-"
+
+
 def mark_shipped(db: Session, items: list[StorageItem], carrier: str, tracking_number: str) -> None:
     now = datetime.now(timezone.utc).replace(tzinfo=None)
+    direct = carrier == DIRECT_HANDOFF
     for item in items:
         item.status = "shipped"
         item.carrier = carrier
-        item.tracking_number = tracking_number
+        item.tracking_number = (tracking_number or DIRECT_HANDOFF_TRACKING) if direct else tracking_number
         item.shipped_at = now
+        if direct:
+            item.delivered_at = now
+    if direct:
+        db.commit()
+        return
     # 받는 회원마다 택배 발송 알림톡 (보통 한 박스 = 한 회원)
     names = {
         row[0].storage_item_id: _item_dict(*row)["product_name"]
@@ -467,3 +481,40 @@ def convert_expired_items(db: Session) -> int:
         db.commit()
         total += len(items)
         logging.info("storage items converted to ssal tickets: %d", len(items))
+
+
+class ReclaimError(Exception):
+    pass
+
+
+# 재고로 되돌리기 (관리자) — 보관 중(ready)인 응모 당첨 · 상점 구매(카드 · 쌀포인트) 상품만. 쿠지 · 번개 피하기 상품은 거절.
+# 행은 지우지 않고 status = reclaimed + 처리한 관리자 · 시각을 남긴다 → 고객 보관함 · 배송 · 보관 기한 전환에서 빠진다.
+# 결제 · 쌀포인트 · 상점 게시 수량(stock)은 건드리지 않는다. 등록 상품 재고는 sold에서 빠지고(crud/inventory.py),
+# 장부 outflows에 reason "reclaim", quantity −개수로 나간다(crud/ledger.py). commit까지 한다
+def reclaim_item(db: Session, storage_item_id: int, admin_id: int) -> StorageItem:
+    item = db.query(StorageItem).filter(StorageItem.storage_item_id == storage_item_id).with_for_update().first()
+    if not item:
+        db.rollback()
+        raise LookupError("보관함 상품을 찾을 수 없습니다")
+    reason = None
+    if item.source not in ("raffle", "store"):
+        reason = "응모 당첨 · 상점 구매 상품만 재고로 되돌릴 수 있어요"
+    elif item.status == "reclaimed":
+        reason = "이미 재고로 되돌린 상품이에요"
+    elif item.status != "ready":
+        reason = "보관 중인 상품만 되돌릴 수 있어요 (배송 신청 · 발송 · 응모권 전환된 상품은 안 돼요)"
+    if reason:
+        db.rollback()
+        raise ReclaimError(reason)
+    item.status = "reclaimed"
+    item.reclaimed_at = datetime.now(timezone.utc).replace(tzinfo=None)
+    item.reclaimed_by = admin_id
+    db.commit()
+    db.refresh(item)
+    return item
+
+
+# 보관함 상품 1건 (상태 상관없이) — 관리자 처리 결과 응답용
+def get_storage_item_dict(db: Session, storage_item_id: int) -> Optional[dict]:
+    row = _storage_query(db).filter(StorageItem.storage_item_id == storage_item_id).first()
+    return {**_item_dict(*row), "convert_tickets": None} if row else None

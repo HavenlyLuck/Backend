@@ -27,9 +27,8 @@ def create_store_product(
     sale_mode: str = "regular",
     catalog_item_id: Optional[int] = None,
 ) -> StoreProduct:
-    # 재고에서 고른 품목이면 판매 수량만큼 이 상품에 묶는다 (모자라면 InventoryError). 일반 상품은 개수가 없어 묶지 않는다
-    if inventory_item_id is not None and sale_mode == "limited":
-        inventory_crud.check_available(db, [(inventory_item_id, stock)])
+    # 게시 수량은 등록 상품 재고(available)로 막지 않는다 — 주문 후 매입(먼저 올리고 팔리면 떼 옴) 상품도 있다.
+    # 재고에서 고른 품목(예전 방식)이면 한정 상품만 연결해 둔다 (일반 상품은 개수가 없어 묶지 않는다)
     inventory_crud.check_catalog_items(db, [catalog_item_id])
     product = StoreProduct(
         admin_id=admin_id,
@@ -127,6 +126,36 @@ def get_store_product_for_update(db: Session, store_product_id: int) -> Optional
 
 class StorePurchaseError(Exception):
     pass
+
+
+class StoreUpdateError(Exception):
+    pass
+
+
+# 게시 상품 정보 고치기 — changes에 들어 있는 칸만 바꾼다 (commit은 호출한 쪽에서, 상품 행은 잠가서 넘긴다).
+# 가격: 응모 전환 모금이 진행 중이면 막는다 (모금 응모권 수 · 전환 기준이 상점 가격으로 정해져 있다).
+# 이미 결제 창을 연 주문은 결제 금액이 새 가격과 달라 지급 단계에서 자동 환불된다 (crud/payment.py)
+def update_store_product_info(db: Session, product: StoreProduct, changes: dict) -> None:
+    from app.schemas.store import STORE_CATEGORIES   # schemas → crud 순환 import 피하기
+    if "product_name" in changes:
+        name = (changes["product_name"] or "").strip()
+        if not name:
+            raise StoreUpdateError("상품명을 입력해주세요")
+        product.product_name = name[:200]
+    if "description" in changes:
+        product.description = (changes["description"] or "").strip() or None
+    if "category" in changes:
+        category = changes["category"]
+        if category is None or category not in STORE_CATEGORIES[product.pay_type]:
+            raise StoreUpdateError("해당 상점에서 사용할 수 없는 분류입니다")
+        product.category = category
+    if "price" in changes and changes["price"] != product.price:
+        price = changes["price"]
+        if price is None or price <= 0:
+            raise StoreUpdateError("가격은 0보다 커야 합니다")
+        if get_funding_store_product_ids(db, [product.store_product_id]):
+            raise StoreUpdateError("응모 전환 모금이 진행 중이라 가격을 바꿀 수 없어요. 모금이 끝난 뒤 바꿔 주세요")
+        product.price = price
 
 
 # 쌀포인트 상점의 쿠폰(쌀 응모권) — 사면 보관함에 쌀 응모권이 바로 들어간다 (배송 상품이 아니다)
