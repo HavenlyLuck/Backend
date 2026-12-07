@@ -26,6 +26,10 @@ STALE_AFTER = timedelta(hours=6)
 STUCK_AFTER = timedelta(minutes=10)
 # 발송 기록 보관 기간
 RETENTION = timedelta(days=90)
+# 솔라피가 이 서버 IP를 막으면(로컬 개발 서버처럼 등록 안 된 IP) 이 시간 동안 알림을 집어가지 않는다.
+# 집었던 알림은 대기로 되돌려 등록된 IP의 운영 서버가 보낸다 — 같은 DB를 쓰는 로컬 서버를 켜 둬도 알림이 막히지 않게
+IP_BLOCKED_PAUSE = timedelta(minutes=30)
+_ip_blocked_until: Optional[datetime] = None   # 이 프로세스 안에서만 기억한다 (재시작하면 한 번 더 시도)
 
 
 def _utcnow() -> datetime:
@@ -165,6 +169,9 @@ def send_pending(db: Session) -> None:
     # 끝내 아무도 못 보내면 STALE_AFTER가 지난 뒤 설정 있는 서버가 '너무 오래 대기'로 정리한다
     if not alimtalk_service.is_configured():
         return
+    # 솔라피가 이 서버 IP를 막는 중 — 대기 알림은 운영 서버가 보낸다
+    if _ip_blocked_until is not None and now < _ip_blocked_until:
+        return
 
     db.query(AlimtalkMessage).filter(
         AlimtalkMessage.status == "sending", AlimtalkMessage.attempted_at <= now - STUCK_AFTER,
@@ -208,8 +215,19 @@ def send_pending(db: Session) -> None:
         msg = db.query(AlimtalkMessage).filter(AlimtalkMessage.message_id == message_id).first()
         if msg is None or msg.status != "sending":
             continue
-        _send_one(db, msg)
+        if _ip_blocked_until is not None and _utcnow() < _ip_blocked_until:
+            _release(msg)   # 앞 알림에서 IP가 막힌 게 확인됨 — 보내지 않고 되돌린다
+        else:
+            _send_one(db, msg)
         db.commit()
+
+
+# 이 서버가 보낼 수 없어 집었던 알림을 손대기 전 상태(대기)로 되돌린다 — 시도 횟수 · 시도 시각도 되돌려
+# 다른 서버가 회원별 간격(PER_USER_GAP) 기다림 없이 바로 보낸다
+def _release(msg: AlimtalkMessage) -> None:
+    msg.status = "pending"
+    msg.attempts = max(msg.attempts - 1, 0)
+    msg.attempted_at = None
 
 
 def _send_one(db: Session, msg: AlimtalkMessage) -> None:
@@ -230,6 +248,13 @@ def _send_one(db: Session, msg: AlimtalkMessage) -> None:
     try:
         msg.solapi_message_id = alimtalk_service.send(phone, template, variables)
     except alimtalk_service.AlimtalkError as e:
+        if e.ip_blocked:
+            # 등록 안 된 IP(로컬 개발 서버 등) — 알림은 실패로 두지 않고 되돌린다. 이 서버는 한동안 보내지 않는다
+            global _ip_blocked_until
+            _ip_blocked_until = _utcnow() + IP_BLOCKED_PAUSE
+            logging.info("alimtalk: 솔라피에 등록 안 된 IP라 %s분 동안 운영 서버에 맡김 (%s)", IP_BLOCKED_PAUSE.seconds // 60, e)
+            _release(msg)
+            return
         if e.throttled:
             # 번호별 발송 간격 제한 — 실패 횟수로 세지 않고 PER_USER_GAP 뒤에 다시 보낸다 (STALE_AFTER가 지나면 포기)
             msg.status = "pending"
