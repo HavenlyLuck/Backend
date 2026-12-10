@@ -59,8 +59,8 @@ def get_reviews(db: Session, viewer_id: Optional[int] = None) -> list[dict]:
     return [_review_dict(r, login_id, viewer_id, pay_type) for r, login_id, pay_type in rows]
 
 
-# 후기를 쓸 수 있는 상품 — 응모 당첨 상품 · 쿠지 상위상(라스트원상 포함) · 일반 상점(카드 결제) 상품만.
-# 쌀포인트 상점 상품과 쿠지 하위상은 뺀다
+# 후기를 쓸 수 있는 상품 — 응모 당첨 상품 · 쿠지 상위상(라스트원상 포함) · 상점 상품(카드 · 쌀포인트).
+# 쿠지 하위상과 컨텐츠 상품(번개 피하기 등)은 뺀다
 def _reviewable_storage_items(db: Session, user_id: int) -> list[dict]:
     items = storage_crud.get_user_storage_items(db, user_id)
     prize_ids = {i["kuji_prize_id"] for i in items if i["source"] == "kuji" and i["kuji_prize_id"]}
@@ -74,9 +74,15 @@ def _reviewable_storage_items(db: Session, user_id: int) -> list[dict]:
             return True
         if i["source"] == "kuji":
             return i["kuji_prize_id"] is None or i["kuji_prize_id"] in upper   # kuji_prize_id 없음 = 라스트원상
-        return i["pay_type"] == "cash"
+        return i["source"] == "store"
 
     return [i for i in items if ok(i)]
+
+
+# 사진 후기 보상(쌀 응모권)을 받을 수 있는 상품 — 쌀포인트 상점 상품은 후기만 쓸 수 있고 보상은 없다
+# (싼 포인트 상품을 반복 구매해 응모권을 모으지 못하게)
+def photo_reward_eligible(item: dict) -> bool:
+    return not (item["source"] == "store" and item["pay_type"] == "ssal")
 
 
 # 내 보관함 상품 중 후기를 쓸 수 있고 아직 안 쓴 것
@@ -111,7 +117,7 @@ def create_review(
         None,
     )
     if not item:
-        raise ReviewError("후기를 쓸 수 없는 상품이에요 (응모 당첨 · 쿠지 상위상 · 일반 상점 상품만 쓸 수 있어요)")
+        raise ReviewError("후기를 쓸 수 없는 상품이에요 (응모 당첨 · 쿠지 상위상 · 상점 상품만 쓸 수 있어요)")
     if db.query(Review).filter(Review.storage_item_id == storage_item_id).first():
         raise ReviewError("이미 후기를 쓴 상품이에요")
     review = Review(
@@ -129,7 +135,7 @@ def create_review(
     # 사진 후기 보상 — 쌀 응모권 1장. 같은 보관함 상품으로는 평생 한 번만 (지급 기록은 후기가 아니라 보관함 상품에 남긴다).
     # 동시에 두 번 올려도 한 번만 주도록 보관함 행을 잠그고 확인한다
     rewarded = False
-    if image_url:
+    if image_url and photo_reward_eligible(item):
         storage_item = (
             db.query(StorageItem).filter(StorageItem.storage_item_id == storage_item_id).with_for_update().one()
         )
