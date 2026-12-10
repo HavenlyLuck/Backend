@@ -122,7 +122,7 @@ def get_unused_tickets(db: Session, user_id: int) -> list[dict]:
     rows = (
         db.query(FreeTicket, User.nickname)
         .outerjoin(User, FreeTicket.related_user_id == User.user_id)
-        .filter(FreeTicket.user_id == user_id, FreeTicket.raffle_entry_id.is_(None))
+        .filter(FreeTicket.user_id == user_id, FreeTicket.raffle_entry_id.is_(None), FreeTicket.fishing_cast_id.is_(None))
         .order_by(FreeTicket.created_at.asc(), FreeTicket.free_ticket_id.asc())
         .all()
     )
@@ -148,7 +148,7 @@ def get_unused_ticket_groups(db: Session, user_id: int) -> list[dict]:
             func.min(FreeTicket.created_at),
             func.max(FreeTicket.created_at),
         )
-        .filter(FreeTicket.user_id == user_id, FreeTicket.raffle_entry_id.is_(None))
+        .filter(FreeTicket.user_id == user_id, FreeTicket.raffle_entry_id.is_(None), FreeTicket.fishing_cast_id.is_(None))
         .group_by(FreeTicket.kind, FreeTicket.related_user_id)
         .all()
     )
@@ -173,7 +173,7 @@ def get_unused_ticket_groups(db: Session, user_id: int) -> list[dict]:
 def lock_unused_tickets(db: Session, user_id: int, count: int) -> list[FreeTicket]:
     return (
         db.query(FreeTicket)
-        .filter(FreeTicket.user_id == user_id, FreeTicket.raffle_entry_id.is_(None))
+        .filter(FreeTicket.user_id == user_id, FreeTicket.raffle_entry_id.is_(None), FreeTicket.fishing_cast_id.is_(None))
         .order_by(FreeTicket.created_at.asc(), FreeTicket.free_ticket_id.asc())
         .with_for_update()
         .limit(count)

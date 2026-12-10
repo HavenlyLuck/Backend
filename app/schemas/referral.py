@@ -20,14 +20,14 @@ class ReferralRegisterRequest(BaseModel):
 # idea_contest: 아바타 아이디어 공모전 수상, storage_convert: 보관 기한 전환, review_photo: 사진 후기 보상, attendance: 출석체크 10일 연속
 class FreeTicketResponse(BaseModel):
     free_ticket_id: int
-    kind: Literal["first_purchase", "referral", "signup_event", "store_purchase", "idea_contest", "storage_convert", "review_photo", "attendance", "lightning"]
+    kind: Literal["first_purchase", "referral", "signup_event", "store_purchase", "idea_contest", "storage_convert", "review_photo", "attendance", "lightning", "fishing"]
     related_nickname: Optional[str] = None
     created_at: datetime
 
 
 # 보관함 — 받은 경로(종류 · 관련 회원)별로 묶은 쌀 응모권
 class FreeTicketGroupResponse(BaseModel):
-    kind: Literal["first_purchase", "referral", "signup_event", "store_purchase", "idea_contest", "storage_convert", "review_photo", "attendance", "lightning"]
+    kind: Literal["first_purchase", "referral", "signup_event", "store_purchase", "idea_contest", "storage_convert", "review_photo", "attendance", "lightning", "fishing"]
     related_nickname: Optional[str] = None
     count: int
     first_at: Optional[datetime] = None

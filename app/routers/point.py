@@ -24,7 +24,7 @@ def get_my_points(user: User = Depends(get_current_user), db: Session = Depends(
         db.refresh(wallet)
     ssal_ticket = (
         db.query(FreeTicket)
-        .filter(FreeTicket.user_id == user.user_id, FreeTicket.raffle_entry_id.is_(None))
+        .filter(FreeTicket.user_id == user.user_id, FreeTicket.raffle_entry_id.is_(None), FreeTicket.fishing_cast_id.is_(None))
         .count()
     )
     return PointWalletResponse(ssal_point=wallet.ssal_point, ssal_ticket=ssal_ticket)

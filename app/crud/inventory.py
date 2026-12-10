@@ -43,7 +43,7 @@ def _owner(catalog_item_id: Optional[int], link_map: dict, product_type: str, pr
 # 물건이 회사에 남는 보관함 상태 — 보관 기한이 지나 쌀 응모권으로 바뀜 · 관리자가 재고로 되돌림
 KEPT_STATUSES = ("converted", "reclaimed")
 # 보관함 출처 → 컨텐츠 이름 (실제 상품은 storage_items.catalog_item_id로 등록 상품에 연결된다)
-CONTENT_SOURCES = {"lightning": "번개 피하기", "idea_contest": "아이디어 공모전"}
+CONTENT_SOURCES = {"lightning": "번개 피하기", "idea_contest": "아이디어 공모전", "fishing": "구름 낚시"}
 
 
 def _converted(db: Session, column, ids, *extra) -> dict[int, int]:

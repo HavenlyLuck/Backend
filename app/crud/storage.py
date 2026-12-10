@@ -143,6 +143,8 @@ def _item_dict(item, raffle, store, kuji, prize) -> dict:
         name, image_url = f"번개 피하기 - {item.prize_name or '상품'}", item.prize_image_url
     elif item.source == "idea_contest":
         name, image_url = f"아이디어 공모전 - {item.prize_name or '상품'}", item.prize_image_url
+    elif item.source == "fishing":
+        name, image_url = f"구름 낚시 - {item.prize_name or '상품'}", item.prize_image_url
     else:
         name = product.product_name if product else "(삭제된 상품)"
         image_url = product.image_url if product else None

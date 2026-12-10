@@ -13,14 +13,17 @@ from app.database import Base
 #   review_photo  : 사진 후기 보상 (보관함 상품 1건당 평생 1장 — storage_items.review_rewarded_at)
 #   attendance    : 출석체크 10일 연속 보상 (app/crud/attendance.py)
 #   lightning     : 번개 피하기 4단계 상품 (app/crud/lightning.py)
+#   fishing       : 구름 낚시 보상 (app/crud/fishing.py)
+# 구름 낚시를 응모권으로 던지면(설정을 켰을 때) fishing_cast_id · used_at이 채워진다 — 쓸 수 있는 응모권은 둘 다 비어 있는 것
 # 쓰면 raffle_entry_id · used_at이 채워지고, 그 응모가 취소되면 다시 비워져 보관함으로 돌아온다
 class FreeTicket(Base):
     __tablename__ = "free_tickets"
     free_ticket_id  = Column(Integer, primary_key=True, autoincrement=True)
     user_id         = Column(Integer, ForeignKey("users.user_id"), nullable=False, index=True)
-    kind            = Column(Enum("first_purchase", "referral", "signup_event", "store_purchase", "idea_contest", "storage_convert", "review_photo", "attendance", "lightning", name="free_ticket_kind"), nullable=False)
+    kind            = Column(Enum("first_purchase", "referral", "signup_event", "store_purchase", "idea_contest", "storage_convert", "review_photo", "attendance", "lightning", "fishing", name="free_ticket_kind"), nullable=False)
     related_user_id = Column(Integer, ForeignKey("users.user_id"), nullable=True)
     store_product_id = Column(Integer, ForeignKey("store_products.store_product_id"), nullable=True)   # store_purchase: 산 쿠폰 상품 (장부용)
     raffle_entry_id = Column(Integer, ForeignKey("raffle_entries.entry_id"), nullable=True, index=True)
+    fishing_cast_id = Column(Integer, ForeignKey("fishing_casts.cast_id"), nullable=True)
     used_at         = Column(DateTime, nullable=True)
     created_at      = Column(DateTime, server_default=func.now())

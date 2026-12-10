@@ -6,10 +6,12 @@ from app.schemas.raffle import RaffleEntryCreateResponse
 from app.schemas.kuji import KujiDrawResponse
 from app.schemas.store import StorePurchaseResponse
 from app.schemas.storage import StorageItemResponse
+from app.schemas.fishing import FishingCastResult
 
 # store_funding: 상점 상품의 응모 전환 모금 응모권 (target_id = 상점 상품 id)
 # shipping_fee: 보관함 상품 배송 신청 배송비 (target_id = 배송지 address_id)
-PaymentOrderType = Literal["raffle_entry", "kuji_draw", "store_purchase", "store_funding", "shipping_fee"]
+# fishing_cast: 구름 낚시 1회 (target_id = 0)
+PaymentOrderType = Literal["raffle_entry", "kuji_draw", "store_purchase", "store_funding", "shipping_fee", "fishing_cast"]
 
 
 # 결제 주문 만들기 — raffle_entry: quantity(응모권 장수), kuji_draw: ticket_numbers, store_purchase: quantity,
@@ -55,6 +57,7 @@ class PaymentCompleteResponse(BaseModel):
     kuji_draw: Optional[KujiDrawResponse] = None
     store_purchase: Optional[StorePurchaseResponse] = None
     shipping: Optional[list[StorageItemResponse]] = None   # 배송비: 배송 신청된 보관함 상품들
+    fishing_cast: Optional[FishingCastResult] = None        # 구름 낚시: 정해진 등급 · 보상 (화면이 연출한다)
 
 
 # 마이페이지 구매 내역 1건 — 카드 결제 1건(응모권 · 쿠지 · 결제 상점 · 배송비)

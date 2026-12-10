@@ -26,9 +26,9 @@ KINDS = ("point", "ticket", "goods", "avatar_voucher")
 # 공모전 기본 상품 — 관리자가 등록하기 전 (등수 → 쌀 응모권 장수)
 IDEA_CONTEST_DEFAULT = {1: 10, 2: 7, 3: 5}
 # 상품마다 지급하는 쌀포인트 사유 · 쌀 응모권 종류 · 보관함 출처
-POINT_REASON = {"lightning": "lightning_prize", "idea_contest": "idea_contest_prize"}
-TICKET_KIND = {"lightning": "lightning", "idea_contest": "idea_contest"}
-STORAGE_SOURCE = {"lightning": "lightning", "idea_contest": "idea_contest"}
+POINT_REASON = {"lightning": "lightning_prize", "idea_contest": "idea_contest_prize", "fishing": "fishing_prize"}
+TICKET_KIND = {"lightning": "lightning", "idea_contest": "idea_contest", "fishing": "fishing"}
+STORAGE_SOURCE = {"lightning": "lightning", "idea_contest": "idea_contest", "fishing": "fishing"}
 
 
 class ContentPrizeError(Exception):

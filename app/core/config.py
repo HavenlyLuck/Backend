@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     SOLAPI_TEMPLATE_CONTENT_WON: Optional[str] = None       # 콘텐츠 당첨 안내 — 아바타 아이디어 공모전 등 컨텐츠 수상
     # 오픈 이벤트 — 이 날짜(한국 시간, 그날 포함)까지 가입하면 쌀 응모권 1장을 준다. 비우면(빈 문자열) 이벤트 없음
     SIGNUP_EVENT_END_DATE: Optional[str] = "2026-12-22"
+    # 구름 낚시 (app/crud/fishing.py) — 지금은 쌀포인트 1,000P로만 던진다. 카드 1,000원 · 쌀 응모권 1장은 켜면 추가된다
+    FISHING_CARD_PAY_ENABLED: bool = False
+    FISHING_POINT_PAY_ENABLED: bool = True
+    FISHING_TICKET_PAY_ENABLED: bool = False
+    # 천장 — 켜면 S 이상 없이 누적 FISHING_PITY_COUNT번째 던지기는 S 확정
+    FISHING_PITY_ENABLED: bool = False
+    FISHING_PITY_COUNT: int = 150
 
 
     class Config:
