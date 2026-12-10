@@ -20,6 +20,7 @@ from app.crud import kuji as kuji_crud
 from app.crud import store as store_crud
 from app.crud import storage as storage_crud
 from app.crud import point as point_crud
+from app.crud import fishing as fishing_crud
 
 # 결제창을 띄운 지 이 시간이 지나도 결제가 안 됐으면 버려진 주문으로 본다
 PENDING_EXPIRE_MINUTES = 60
@@ -116,12 +117,15 @@ def _fulfill(db: Session, payment: Payment) -> list[int]:
                     )
                 except ValueError:
                     raise FulfillError("할인에 쓸 쌀포인트가 부족합니다")
+        elif payment.order_type == "fishing_cast":
+            # 구름 낚시 — 결제가 확인된 지금 등급을 정하고 보상까지 지급한다 (결제 행 잠금 + payment_id로 한 번만)
+            fishing_crud.fulfill_card_cast(db, payment.user_id, payment.payment_id, payment.amount)
         elif payment.order_type == "shipping_fee":
             storage_crud.fulfill_shipping(
                 db, payment.user_id, list(payment.storage_item_ids or []), payment.target_id, payment.payment_id,
             )
     except (raffle_crud.RaffleEntryError, kuji_crud.KujiDrawError, store_crud.StorePurchaseError,
-            storage_crud.ShippingRequestError, LookupError) as e:
+            storage_crud.ShippingRequestError, fishing_crud.FishingError, LookupError) as e:
         raise FulfillError(str(e))
     return []
 
@@ -292,6 +296,7 @@ def get_my_payments(db: Session, user_id: int) -> list[dict]:
         "store_purchase": lookup(StoreProduct, StoreProduct.store_product_id, StoreProduct.product_name, ids_of("store_purchase")),
         "store_funding": lookup(StoreProduct, StoreProduct.store_product_id, StoreProduct.product_name, ids_of("store_funding")),
         "shipping_fee": {},   # 상품이 아니라 주문 이름("배송비 · 상품 n개")을 그대로 보여준다
+        "fishing_cast": {},   # 주문 이름("구름 낚시 1회")을 그대로
     }
     result = []
     for p in payments:

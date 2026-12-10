@@ -6,7 +6,7 @@ class StorageItem(Base):
     __tablename__ = "storage_items"
     storage_item_id   = Column(Integer, primary_key=True, autoincrement=True)
     user_id           = Column(Integer, ForeignKey("users.user_id"), nullable=False)
-    source            = Column(Enum("raffle", "store", "kuji", "lightning", "idea_contest", name="storage_source"), nullable=False)
+    source            = Column(Enum("raffle", "store", "kuji", "lightning", "idea_contest", "fishing", name="storage_source"), nullable=False)
     raffle_product_id = Column(Integer, ForeignKey("raffle_products.raffle_product_id"), unique=True, nullable=True)   # 당첨 상품 (상품당 1건)
     store_product_id  = Column(Integer, ForeignKey("store_products.store_product_id"), nullable=True)                 # 상점 구매 상품
     kuji_set_id       = Column(Integer, ForeignKey("kuji_sets.kuji_set_id"), nullable=True)      # 쿠지 당첨 (라스트원상은 kuji_prize_id 없이 이것만)

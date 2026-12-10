@@ -11,6 +11,7 @@ from app.schemas.payment import (
     PaymentPrepareRequest, PaymentPrepareResponse, PaymentCustomer, PaymentCompleteResponse, MyPaymentResponse,
 )
 from app.schemas.raffle import RaffleEntryCreateResponse
+from app.schemas.fishing import FishingCastResult
 from app.schemas.storage import StorageItemResponse
 from app.schemas.store import StorePurchaseResponse
 from app.crud import payment as payment_crud
@@ -19,6 +20,8 @@ from app.crud import kuji as kuji_crud
 from app.crud import store as store_crud
 from app.crud import storage as storage_crud
 from app.crud import point as point_crud
+from app.crud import fishing as fishing_crud
+from app.core.fishing_defaults import FISHING_PRICE
 from app.routers.kuji import validate_ticket_numbers, build_draw_response
 from app.routers.store import store_purchase_response
 from app.core.config import RAFFLE_TICKET_PRICE, SHIPPING_FEE, STORE_POINT_DISCOUNT_RATE_PERCENT
@@ -86,6 +89,18 @@ def prepare_payment(payload: PaymentPrepareRequest, db: Session = Depends(get_db
         quantity = len(ticket_numbers)
         amount = kuji.ticket_price * quantity
         order_name = f"{kuji.title} 쿠지 {quantity}장"
+
+    elif payload.order_type == "fishing_cast":
+        # 구름 낚시 1회 — 열려 있는지 먼저 확인한다 (결제 뒤에 다시 확인하고, 그 사이 닫혔으면 결제를 취소한다)
+        if "card" not in fishing_crud.pay_methods():
+            raise HTTPException(status_code=400, detail="지금은 카드로 던질 수 없어요")
+        try:
+            fishing_crud.check_can_cast(db)
+        except fishing_crud.FishingError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        quantity = 1
+        amount = FISHING_PRICE
+        order_name = "구름 낚시 1회"
 
     elif payload.order_type == "shipping_fee":
         # 보관함 상품 배송 신청 — 한 번에 신청한 상품은 한 박스라 배송비는 1번 (target_id = 배송지)
@@ -173,6 +188,9 @@ def complete_payment(payment_id: str, db: Session = Depends(get_db), user: User 
             db, payment.target_id, user.user_id, list(payment.ticket_numbers or []), payment_id,
         )
         response.kuji_draw = build_draw_response(db, kuji, drawn, [], got_last_one, payment.amount)
+    elif payment.order_type == "fishing_cast":
+        cast = fishing_crud.get_cast_by_payment(db, user.user_id, payment_id)
+        response.fishing_cast = FishingCastResult(**fishing_crud.cast_dict(cast)) if cast else None
     elif payment.order_type == "shipping_fee":
         response.shipping = [
             StorageItemResponse(**item) for item in storage_crud.get_user_storage_items(db, user.user_id)

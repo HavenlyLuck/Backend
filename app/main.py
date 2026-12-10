@@ -12,7 +12,7 @@ from app.crud import withdrawal as withdrawal_crud
 from app.crud import alimtalk as alimtalk_crud
 from app.crud import storage as storage_crud
 from app.core.throttle import purge_expired_throttles
-from app.routers import user, admin, raffle, point, store, storage, address, avatar_item, notice, kuji, payment, inventory, finance, review, inquiry, referral, wishlist, idea_contest, attendance, lightning, content_prize
+from app.routers import user, admin, raffle, point, store, storage, address, avatar_item, notice, kuji, payment, inventory, finance, review, inquiry, referral, wishlist, idea_contest, attendance, lightning, content_prize, fishing
 
 SETTLE_INTERVAL_SECONDS = 5
 # 결제 정리(결제 후 창을 닫은 주문 지급, 카드 취소 재시도)는 포트원 API를 부르므로 더 드물게
@@ -200,6 +200,8 @@ app.include_router(idea_contest.router, prefix="/idea-contest", tags=["idea-cont
 app.include_router(attendance.router, prefix="/attendance", tags=["attendance"])
 app.include_router(lightning.router, prefix="/lightning", tags=["lightning"])
 app.include_router(content_prize.router, prefix="/admin/content-prizes", tags=["content-prizes"])
+app.include_router(fishing.router, prefix="/fishing", tags=["fishing"])
+app.include_router(fishing.admin_router, prefix="/admin/fishing", tags=["fishing"])
 
 @app.get("/server_ok")
 def health_check():
