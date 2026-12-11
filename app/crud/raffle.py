@@ -141,14 +141,23 @@ def get_raffle_product_for_update(db: Session, raffle_product_id: int) -> Option
     )
 
 
-# 응답에 당첨자 닉네임을 붙인다 (RaffleProductResponse.winner_nickname). 탈퇴한 당첨자는 비워 둔다
+# 응답에 당첨자 닉네임을 붙인다 (RaffleProductResponse.winner_nickname). 탈퇴한 당첨자는 비워 둔다.
+# 당첨자가 당첨결과를 확인한 시각(winner_checked_at)도 함께 — 홈 당첨 소식 띠가 당첨자 본인보다 먼저 알리지 않게 쓴다
 def attach_winner_nicknames(db: Session, products: list[RaffleProduct]) -> None:
     ids = {p.winner_user_id for p in products if p.winner_user_id}
     names = dict(
         db.query(User.user_id, User.nickname).filter(User.user_id.in_(ids), User.deleted_at.is_(None))
     ) if ids else {}
+    won = [p for p in products if p.winner_user_id]
+    checked = {
+        (pid, uid): at
+        for pid, uid, at in db.query(RaffleEntry.raffle_product_id, RaffleEntry.user_id, func.min(RaffleEntry.result_checked_at))
+        .filter(RaffleEntry.raffle_product_id.in_([p.raffle_product_id for p in won]))
+        .group_by(RaffleEntry.raffle_product_id, RaffleEntry.user_id)
+    } if won else {}
     for p in products:
         p.winner_nickname = names.get(p.winner_user_id)
+        p.winner_checked_at = checked.get((p.raffle_product_id, p.winner_user_id))
 
 
 def get_sold_ticket_count(db: Session, raffle_product_id: int) -> int:

@@ -22,6 +22,7 @@ from app.core.security import hash_password, verify_password, verify_password_or
 from app.core.dependencies import get_current_user, client_ip, log_admin_access
 from app.core import throttle
 from app.core import totp
+from app.core import event_codes
 from app.crud import referral as referral_crud
 from app.crud import withdrawal as withdrawal_crud
 from app.schemas.avatar import AvatarConfig
@@ -234,6 +235,13 @@ def signup(body: UserSignup, db: Session = Depends(get_db)):
             referrer = referral_crud.resolve_referrer(db, body.referral_code)
         except referral_crud.ReferralError as e:
             raise HTTPException(status_code=400, detail=str(e))
+    # 이벤트 코드 (인플루언서 홍보) — 틀리면 가입 전에 알려 준다 (본인인증은 다시 하지 않아도 된다)
+    event_code = None
+    if body.event_code and body.event_code.strip():
+        try:
+            event_code = event_codes.resolve(body.event_code)
+        except event_codes.EventCodeError as e:
+            raise HTTPException(status_code=400, detail=str(e))
 
     now = _utcnow()
     user = User(
@@ -247,6 +255,7 @@ def signup(body: UserSignup, db: Session = Depends(get_db)):
         ci=identity.get("ci"),
         referral_code=referral_crud.new_referral_code(db),
         referred_by_user_id=referrer.user_id if referrer else None,
+        signup_event_code=event_code,
         terms_agreed_at=now,
         age_14_confirmed_at=now,
         review_marketing_agreed_at=now if body.review_marketing_agreed else None,
@@ -262,17 +271,21 @@ def signup(body: UserSignup, db: Session = Depends(get_db)):
         ))
     event_ticket = _signup_event_active()
     try:
+        if event_ticket or event_code:
+            db.flush()
         if event_ticket:
             # 오픈 이벤트 가입 선물 — 쌀 응모권 1장을 보관함에 (가입과 같은 트랜잭션)
-            db.flush()
             db.add(FreeTicket(user_id=user.user_id, kind="signup_event"))
+        if event_code:
+            # 이벤트 코드 선물 — 쌀 응모권 1장 (오픈 이벤트 선물과 따로)
+            db.add(FreeTicket(user_id=user.user_id, kind="event_code"))
         db.commit()
     except IntegrityError:
         # 같은 보호자 인증으로 동시에 가입한 경우, 또는 같은 아이디·번호로 동시에 가입한 경우
         db.rollback()
         raise HTTPException(status_code=400, detail="가입을 처리하지 못했습니다. 다시 시도해주세요")
     db.refresh(user)
-    return SignupResponse.model_validate(user).model_copy(update={"signup_event_ticket": event_ticket})
+    return SignupResponse.model_validate(user).model_copy(update={"signup_event_ticket": event_ticket, "event_code_ticket": bool(event_code)})
 
 
 # ── 로그인 · 무차별 대입 방어 ─────────────────────────────────────────

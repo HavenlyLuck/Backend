@@ -12,6 +12,7 @@ class UserSignup(BaseModel):
     guardian_identity_verification_id: Optional[str] = None
     guardian_consent: bool = False
     referral_code: Optional[str] = None   # 추천인 코드 (선택)
+    event_code: Optional[str] = None      # 이벤트 코드 (선택) — 맞으면 쌀 응모권 1장
     # 가입 동의 — 필수 둘은 true여야 가입된다. 동의 시각은 서버가 기록한다
     terms_agreed: bool = False             # (필수) 이용약관 동의
     age_14_confirmed: bool = False         # (필수) 만 14세 이상 확인
@@ -118,5 +119,7 @@ class PasswordResetRequest(BaseModel):        # 비밀번호 찾기 2단계: 새
 
 
 # 회원가입 결과 — signup_event_ticket: 오픈 이벤트로 쌀 응모권 1장을 보관함에 넣었는지 (프론트가 축하 팝업을 띄운다)
+# event_code_ticket: 이벤트 코드로 쌀 응모권 1장을 넣었는지
 class SignupResponse(UserResponse):
     signup_event_ticket: bool = False
+    event_code_ticket: bool = False

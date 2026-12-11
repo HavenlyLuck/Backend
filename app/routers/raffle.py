@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session
 from typing import Optional, Literal
 
 from app.database import get_db
-from app.core.dependencies import get_current_admin, get_current_user, has_admin_access
+from app.core.dependencies import get_current_admin, get_current_user, get_optional_user, has_admin_access
 from app.core.config import RAFFLE_TICKET_PRICE, RAFFLE_DURATION_DAYS_OPTIONS
 from app.models.user import User
 from app.schemas.raffle import (
@@ -260,18 +260,22 @@ def get_raffle_entrants(
 
 
 # 번개 추첨 화면용 응모자 목록 — 매진 후(추첨 대기 1분 동안 미리 받아두거나 추첨 후 결과를 볼 때)
-# 이 상품에 응모한 사람(또는 관리자)만 볼 수 있고, 당첨 번호는 추첨이 끝난 뒤에만 내려간다
+# 추첨이 끝난 상품은 누구나(로그인 없이도) 상품 화면에서 추첨 연출을 다시 볼 수 있다 — 당첨자는 상품 정보에도 이미 공개된다.
+# 추첨 전(매진 후 1분)에는 이 상품에 응모한 사람(또는 관리자)만 볼 수 있고, 당첨 번호는 추첨이 끝난 뒤에만 내려간다
 @router.get("/{raffle_product_id}/draw-cast", response_model=RaffleDrawCastResponse)
 def get_raffle_draw_cast(
     raffle_product_id: int,
     db: Session = Depends(get_db),
-    user: User = Depends(get_current_user),
+    user: Optional[User] = Depends(get_optional_user),
 ):
     product = raffle_crud.get_raffle_product(db, raffle_product_id)
     if not product:
         raise HTTPException(status_code=404, detail="상품을 찾을 수 없습니다")
-    if not has_admin_access(user) and not raffle_crud.has_entered(db, raffle_product_id, user.user_id):
-        raise HTTPException(status_code=403, detail="이 응모에 참여한 사람만 볼 수 있습니다")
+    if product.status != "completed":
+        if user is None:
+            raise HTTPException(status_code=401, detail="로그인이 필요합니다")
+        if not has_admin_access(user) and not raffle_crud.has_entered(db, raffle_product_id, user.user_id):
+            raise HTTPException(status_code=403, detail="이 응모에 참여한 사람만 볼 수 있습니다")
     if product.sold_out_at is None and product.status != "completed":
         raise HTTPException(status_code=400, detail="아직 응모권이 매진되지 않았습니다")
 
