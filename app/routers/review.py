@@ -1,4 +1,5 @@
 # app/routers/review.py — 후기 (받은 상품에만 1개씩)
+import logging
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
@@ -50,7 +51,14 @@ def create_review(
     # 사진은 상품 확인이 끝난 뒤에 올린다 (조건이 안 맞으면 업로드하지 않게)
     if storage_item_id not in {i["storage_item_id"] for i in review_crud.get_reviewable_items(db, user.user_id)}:
         raise HTTPException(status_code=400, detail="후기를 쓸 수 없는 상품이에요 (응모 당첨 · 쿠지 상위상 · 상점 상품에 한 번만 쓸 수 있어요)")
-    image_url = upload_image(image, folder="reviews") if image else None
+    image_url = None
+    if image:
+        try:
+            image_url = upload_image(image, folder="reviews")
+        except Exception:
+            # Cloudinary 거절(용량 초과 · 지원하지 않는 형식 등) — 이유를 알려 주고 다시 시도하게
+            logging.exception("review image upload failed: user=%s", user.user_id)
+            raise HTTPException(status_code=400, detail="사진을 올리지 못했어요. 다른 사진으로 다시 시도하거나 사진 없이 올려 주세요")
     try:
         return review_crud.create_review(db, user, storage_item_id, rating, title, content, image_url)
     except review_crud.ReviewError as e:
