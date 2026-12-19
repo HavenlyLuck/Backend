@@ -2,11 +2,11 @@
 구름 낚시 (컨텐츠) — 한 번 던질 때마다 카드 1,000원(포트원)을 내고, 결제가 확인되는 순간 서버가 등급을 정해 보상까지 지급한다.
 화면은 서버가 준 결과를 연출만 한다 (릴 감기 같은 조작은 결과에 영향 없음).
 
-  등급(높은 것부터) SS 운룡 · S 황금 번개어 · A 천둥 잉어 · B 빗방울 붕어 · C 구름 송사리
+  등급(높은 것부터) SS 운룡 · S 황금 번개어 · A+ 뭔가 하려던 구름 · A 천둥 잉어 · B 빗방울 붕어 · C 구름 송사리
   확률 · 보상 · 시즌 재고는 관리자가 바꾼다 (fishing_tiers). 저장 전에는 app/core/fishing_defaults.py 기본값.
 
 열리는 조건 (closed_reason) — 하나라도 어긋나면 "상품 준비 중"으로 닫고 결제도 받지 않는다:
-  - 다섯 등급 확률 합계가 정확히 100%(1,000,000ppm)
+  - 여섯 등급 확률 합계가 정확히 100%(1,000,000ppm)
   - 실제 상품 등급(SS · S)은 등록 상품이 골라져 있고 실제 재고가 1개 이상
   - 시즌 재고(운룡 1마리 등)가 남아 있음 — 운룡이 낚이면 바로 닫힌다
 
@@ -33,7 +33,8 @@ from app.models.user import User
 
 REWARD_KINDS = ("point", "ticket", "goods")
 HIGH_TIERS = ("SS", "S")            # 천장 계산 — 이 등급이 나오면 다시 0부터 센다
-TEASE_TIERS = ("SS", "S", "A")      # 승급 연출이 붙을 수 있는 등급 (B 색 → 진짜 색, 위로만)
+LEGEND_TIERS = ("SS", "S", "A+")    # 메인 화면 "당첨 소식"에 띄우는 등급 (운룡 · 번개 · 뭔가 하려던 구름)
+TEASE_TIERS = ("SS", "S", "A+", "A")      # 승급 연출이 붙을 수 있는 등급 (B 색 → 진짜 색, 위로만)
 UNREVEALED_WINDOW = timedelta(days=3)   # 결과를 못 보고 나간 판을 다시 보여주는 기간
 
 
@@ -79,7 +80,7 @@ def get_tiers(db: Session) -> list[dict]:
 # 설정이 열 수 있는 상태인지 — 관리자에게 보여줄 자세한 이유 (없으면 None)
 def config_problem(tiers: list[dict]) -> Optional[str]:
     if [t["tier"] for t in tiers] != list(TIER_ORDER):
-        return "다섯 등급(SS · S · A · B · C)이 모두 있어야 해요"
+        return "여섯 등급(SS · S · A+ · A · B · C)이 모두 있어야 해요"
     if any(t["weight_ppm"] < 0 for t in tiers):
         return "확률은 0 이상이어야 해요"
     total = sum(t["weight_ppm"] for t in tiers)
@@ -343,7 +344,7 @@ def recent_legends(db: Session, limit: int = 10) -> list[dict]:
     rows = (
         db.query(FishingCast, User.nickname)
         .join(User, User.user_id == FishingCast.user_id)
-        .filter(FishingCast.tier.in_(HIGH_TIERS), FishingCast.revealed_at.isnot(None))   # 본인이 연출을 본 뒤에 알린다
+        .filter(FishingCast.tier.in_(LEGEND_TIERS), FishingCast.revealed_at.isnot(None))   # 본인이 연출을 본 뒤에 알린다
         .order_by(FishingCast.cast_id.desc()).limit(limit).all()
     )
     return [
@@ -372,11 +373,11 @@ def admin_view(db: Session) -> dict:
     }
 
 
-# 관리자 저장 — 다섯 등급을 통째로 바꾼다. 확률 합계가 100%가 아니면 거부. commit까지 한다
+# 관리자 저장 — 여섯 등급을 통째로 바꾼다. 확률 합계가 100%가 아니면 거부. commit까지 한다
 def set_tiers(db: Session, rows: list[dict], admin_id: int) -> dict:
     by_tier = {r["tier"]: r for r in rows}
     if sorted(by_tier) != sorted(TIER_ORDER) or len(rows) != len(TIER_ORDER):
-        raise FishingError("다섯 등급(SS · S · A · B · C)을 모두 보내 주세요")
+        raise FishingError("여섯 등급(SS · S · A+ · A · B · C)을 모두 보내 주세요")
     item_ids = [r.get("catalog_item_id") for r in rows if r["reward_kind"] == "goods" and r.get("catalog_item_id")]
     items = {i.item_id: i for i in db.query(InventoryItem).filter(InventoryItem.item_id.in_(item_ids))} if item_ids else {}
 
@@ -406,7 +407,12 @@ def set_tiers(db: Session, rows: list[dict], admin_id: int) -> dict:
             item = items.get(r.get("catalog_item_id"))
             if item is None or item.deleted_at is not None:
                 raise FishingError(f"{tier}: 보상으로 줄 등록 상품을 골라 주세요")
-            catalog_item_id, image_url, amount = item.item_id, item.image_url, 1
+            catalog_item_id, amount = item.item_id, 1
+            # 사진 — 관리자가 직접 올린 사진(reward_image_url)이 있으면 그것, 없으면 등록 상품 사진
+            custom = (r.get("reward_image_url") or "").strip()
+            if custom and (not custom.startswith("https://") or len(custom) > 500):
+                raise FishingError(f"{tier}: 상품 사진 주소가 올바르지 않아요. 사진을 다시 올려 주세요")
+            image_url = custom or item.image_url
             name = name or item.name
         if len(name) > 200:
             raise FishingError(f"{tier}: 보상 이름이 너무 길어요")

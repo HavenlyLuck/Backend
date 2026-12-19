@@ -14,12 +14,13 @@ class LedgerKujiPrize(BaseModel):
     point_amount: Optional[int] = None
 
 
-# 판매 · 회차에 붙는 보관함 상품 — 관리자 "재고로 되돌리기" 대상
+# 판매 · 회차에 붙는 보관함 상품 — 관리자 "재고로 되돌리기" · "배송완료 처리" 대상
 class LedgerStorageItem(BaseModel):
     storage_item_id: int
     name: str
     quantity: int
     status: Literal["ready", "requested", "shipped", "converted", "reclaimed"]
+    delivered: bool = False   # 배송 완료(직접 전달 포함)
 
 
 # 판매 한 줄 — 개인정보 없이 user_id만

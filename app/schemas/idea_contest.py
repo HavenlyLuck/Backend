@@ -65,7 +65,8 @@ class IdeaAdminWeek(BaseModel):
 
 
 class IdeaAwardRequest(BaseModel):
-    entry_ids: list[int]   # 1등부터 차례로 (1~3개)
+    entry_ids: list[int]                 # 1등부터 차례로 (0~3개)
+    fun_entry_id: Optional[int] = None   # 특별 예능상 (고르지 않으면 비움) — 둘 합쳐 1개 이상
 
 
 class IdeaHideRequest(BaseModel):

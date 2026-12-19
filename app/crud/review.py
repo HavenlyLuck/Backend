@@ -60,7 +60,7 @@ def get_reviews(db: Session, viewer_id: Optional[int] = None) -> list[dict]:
 
 
 # 후기를 쓸 수 있는 상품 — 응모 당첨 상품 · 쿠지 상위상(라스트원상 포함) · 상점 상품(카드 · 쌀포인트).
-# 쿠지 하위상과 컨텐츠 상품(번개 피하기 등)은 뺀다
+# 배송 완료된 것만 (택배 배송 조회 완료 · 직접 전달 · 관리자 배송완료 처리 — delivered_at). 쿠지 하위상과 컨텐츠 상품(번개 피하기 등)은 뺀다
 def _reviewable_storage_items(db: Session, user_id: int) -> list[dict]:
     items = storage_crud.get_user_storage_items(db, user_id)
     prize_ids = {i["kuji_prize_id"] for i in items if i["source"] == "kuji" and i["kuji_prize_id"]}
@@ -70,6 +70,8 @@ def _reviewable_storage_items(db: Session, user_id: int) -> list[dict]:
     } if prize_ids else set()
 
     def ok(i: dict) -> bool:
+        if i["status"] != "shipped" or i["delivered_at"] is None:   # 물건을 받은 뒤에만
+            return False
         if i["source"] == "raffle":
             return True
         if i["source"] == "kuji":

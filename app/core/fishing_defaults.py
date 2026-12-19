@@ -12,12 +12,13 @@ FISHING_TICKET_PRICE = 1      # 쌀 응모권 결제를 켜면 한 번에 쓰는
 TEASE_PERCENT = 45            # A 이상일 때 처음엔 B 색으로 보였다가 진짜 색으로 바뀌는 연출 확률(%) — 위로만 바뀐다
 PPM = 1_000_000
 
-TIER_ORDER = ("SS", "S", "A", "B", "C")
+TIER_ORDER = ("SS", "S", "A+", "A", "B", "C")
 
 DEFAULT_TIERS = [
     {"tier": "SS", "fish_name": "운룡",        "reward_kind": "goods",  "reward_amount": 1,    "reward_name": "루피 피규어",  "weight_ppm": 1_000,   "season_stock": 1},
     {"tier": "S",  "fish_name": "황금 번개어", "reward_kind": "goods",  "reward_amount": 1,    "reward_name": "피규어",       "weight_ppm": 9_000,   "season_stock": None},
-    {"tier": "A",  "fish_name": "천둥 잉어",   "reward_kind": "ticket", "reward_amount": 2,    "reward_name": None,           "weight_ppm": 50_000,  "season_stock": None},
-    {"tier": "B",  "fish_name": "빗방울 붕어", "reward_kind": "ticket", "reward_amount": 1,    "reward_name": None,           "weight_ppm": 250_000, "season_stock": None},
-    {"tier": "C",  "fish_name": "구름 송사리", "reward_kind": "point",  "reward_amount": 1000, "reward_name": None,           "weight_ppm": 690_000, "season_stock": None},
+    {"tier": "A+", "fish_name": "뭔가 하려던 구름", "reward_kind": "ticket", "reward_amount": 3, "reward_name": None,     "weight_ppm": 40_000,  "season_stock": None},
+    {"tier": "A",  "fish_name": "천둥 잉어",   "reward_kind": "ticket", "reward_amount": 2,    "reward_name": None,           "weight_ppm": 150_000,  "season_stock": None},
+    {"tier": "B",  "fish_name": "빗방울 붕어", "reward_kind": "ticket", "reward_amount": 1,    "reward_name": None,           "weight_ppm": 600_000, "season_stock": None},
+    {"tier": "C",  "fish_name": "구름 송사리", "reward_kind": "point",  "reward_amount": 1000, "reward_name": None,           "weight_ppm": 200_000, "season_stock": None},
 ]

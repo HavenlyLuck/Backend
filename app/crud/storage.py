@@ -433,6 +433,34 @@ def get_user_items_by_tracking(db: Session, user_id: int, carrier: str, tracking
     )
 
 
+# 관리자 배송완료 처리 — 배송 신청 없이도(보관 중) 바로 '직접 전달'로 배송 완료. 이미 택배로 발송한 건 배송 완료만 찍는다.
+# 알림톡 · 배송 조회 없음. 응모권으로 바뀌었거나 재고로 되돌린 상품은 거절. commit까지 한다. 반환: 새로 완료 처리한 개수
+class CompleteError(Exception):
+    pass
+
+
+def complete_items(db: Session, items: list[StorageItem]) -> int:
+    if any(item.status in ("converted", "reclaimed") for item in items):
+        db.rollback()
+        raise CompleteError("쌀 응모권으로 바뀌었거나 재고로 되돌린 상품은 배송완료 처리할 수 없어요")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    done = 0
+    for item in items:
+        if item.status in ("ready", "requested"):
+            item.status = "shipped"
+            item.carrier = DIRECT_HANDOFF
+            item.tracking_number = DIRECT_HANDOFF_TRACKING
+            item.requested_at = item.requested_at or now
+            item.shipped_at = now
+            item.delivered_at = now
+            done += 1
+        elif item.delivered_at is None:   # 택배로 발송했는데 배송 조회에서 아직 완료가 안 잡힌 것
+            item.delivered_at = now
+            done += 1
+    db.commit()
+    return done
+
+
 # 배송 조회에서 배송완료가 확인되면 같은 송장으로 나간 상품을 모두 배송 완료로 표시한다
 def mark_delivered(db: Session, items: list[StorageItem]) -> None:
     now = datetime.now(timezone.utc).replace(tzinfo=None)

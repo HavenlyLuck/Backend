@@ -1,11 +1,11 @@
 from sqlalchemy import Boolean, Column, DateTime, Enum, ForeignKey, Integer, String
 from app.database import Base
 
-TIER_ENUM = Enum("SS", "S", "A", "B", "C", name="fishing_tier")
+TIER_ENUM = Enum("SS", "S", "A+", "A", "B", "C", name="fishing_tier")
 
 
 # 구름 낚시 등급 설정 — 관리자가 등급마다 물고기 이름 · 보상 · 확률 · 시즌 재고를 정한다 (app/crud/fishing.py)
-#   weight_ppm  : 확률 (백만분율). 다섯 등급 합계가 1,000,000이어야 열린다
+#   weight_ppm  : 확률 (백만분율). 여섯 등급 합계가 1,000,000이어야 열린다
 #   reward_kind : point(쌀포인트) · ticket(쌀 응모권) · goods(등록 상품 catalog_item_id 1개 — 실제 재고에서 빠진다)
 #   season_stock: 이번 시즌에 낚일 수 있는 남은 마리 수 (NULL = 제한 없음). 낚일 때마다 1씩 줄고, 0이면 구름 낚시가 닫힌다
 class FishingTier(Base):

@@ -3,7 +3,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel
 
-Tier = Literal["SS", "S", "A", "B", "C"]
+Tier = Literal["SS", "S", "A+", "A", "B", "C"]
 RewardKind = Literal["point", "ticket", "goods"]
 PayMethod = Literal["card", "point", "ticket"]
 
