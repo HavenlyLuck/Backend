@@ -2,13 +2,14 @@
 # 카드 결제는 /payments/prepare (order_type=fishing_cast) → 포트원 → /payments/{id}/complete 에서 등급이 정해지고 지급된다.
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
 from app.core.dependencies import get_current_admin, get_current_user, get_optional_user
 from app.crud import fishing as fishing_crud
 from app.database import get_db
 from app.models.user import User
+from app.services.cloudinary import upload_image
 from app.schemas.fishing import (
     FishingAdminResponse, FishingAdminSave, FishingCastRequest, FishingCastResult, FishingConfigResponse,
     FishingHistoryResponse, FishingLegend,
@@ -83,3 +84,11 @@ def admin_save(body: FishingAdminSave, db: Session = Depends(get_db), admin: Use
     except fishing_crud.FishingError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# 상품 사진 올리기 — 주소만 돌려준다. 관리자가 등급 설정을 '저장'해야 그 등급 사진으로 바뀐다 (reward_image_url)
+@admin_router.post("/image")
+def admin_upload_image(image: UploadFile = File(...), admin: User = Depends(get_current_admin)):
+    if not (image.content_type or "").startswith("image/"):
+        raise HTTPException(status_code=400, detail="사진 파일만 올릴 수 있어요")
+    return {"url": upload_image(image, folder="fishing_prizes")}

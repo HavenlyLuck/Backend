@@ -1,5 +1,5 @@
 """
-컨텐츠 상품 — 번개 피하기(1~7단계) · 아바타 아이디어 공모전(1~3등)에 거는 상품을 관리자가 칸마다 등록한다.
+컨텐츠 상품 — 번개 피하기(1~7단계) · 아바타 아이디어 공모전(1~3등 · 4칸째는 특별 예능상)에 거는 상품을 관리자가 칸마다 등록한다.
 종류: 쌀포인트 · 쌀 응모권 · 실제 상품(등록 상품에서 고름) · 아바타 교환권.
 
 실제 상품은 당첨되면 보관함(storage_items, catalog_item_id 연결)으로 들어가고, 재고(crud/inventory.py)의 판매 완료로 세어져
@@ -7,7 +7,7 @@
 재고가 없으면: 번개 피하기는 새 판 시작을 막고(진행 중인 판은 끝까지), 공모전은 시상을 막는다.
 
   번개 피하기: 7단계가 모두 등록돼야 열린다 (내려 두면 "상품 준비 중")
-  공모전: 등록 전에는 예전 기본값(1등 응모권 10장 · 2등 7장 · 3등 5장)
+  공모전: 등록 전에는 예전 기본값(1등 응모권 10장 · 2등 7장 · 3등 5장 · 특별 예능상 3장)
 """
 from datetime import datetime, timezone
 from typing import Optional
@@ -20,11 +20,20 @@ from app.models.free_ticket import FreeTicket
 from app.models.inventory import InventoryItem
 from app.models.storage import StorageItem
 
-SLOTS = {"lightning": 7, "idea_contest": 3}
+SLOTS = {"lightning": 7, "idea_contest": 4}   # 공모전 4칸째 = 특별 예능상 (IDEA_FUN_SLOT)
 CONTENT_LABEL = {"lightning": "번개 피하기", "idea_contest": "아이디어 공모전"}
 KINDS = ("point", "ticket", "goods", "avatar_voucher")
 # 공모전 기본 상품 — 관리자가 등록하기 전 (등수 → 쌀 응모권 장수)
-IDEA_CONTEST_DEFAULT = {1: 10, 2: 7, 3: 5}
+IDEA_CONTEST_DEFAULT = {1: 10, 2: 7, 3: 5, 4: 3}
+# 공모전 특별 예능상 — 등수와 따로, 가장 웃긴 아이디어 하나에 주는 상 (응모작 rank에도 4로 남는다)
+IDEA_FUN_SLOT = 4
+
+
+def slot_label(content: str, slot: int) -> str:
+    """칸 이름 — 번개 피하기 '3단계', 공모전 '2등' · '특별 예능상'"""
+    if content == "lightning":
+        return f"{slot}단계"
+    return "특별 예능상" if slot == IDEA_FUN_SLOT else f"{slot}등"
 # 상품마다 지급하는 쌀포인트 사유 · 쌀 응모권 종류 · 보관함 출처
 POINT_REASON = {"lightning": "lightning_prize", "idea_contest": "idea_contest_prize", "fishing": "fishing_prize"}
 TICKET_KIND = {"lightning": "lightning", "idea_contest": "idea_contest", "fishing": "fishing"}
@@ -114,12 +123,11 @@ def set_prizes(db: Session, content: str, rows: list[dict], admin_id: int) -> li
 
     clean: list[ContentPrize] = []
     now = _utcnow()
-    unit = "단계" if content == "lightning" else "등"
     for r in sorted(rows, key=lambda r: r["slot"]):
         slot, kind = r["slot"], r["kind"]
-        where = f"{slot}{unit}"
+        where = slot_label(content, slot)
         if not 1 <= slot <= max_slot:
-            raise ContentPrizeError(f"칸은 1~{max_slot}{unit}까지예요")
+            raise ContentPrizeError(f"칸은 {slot_label(content, 1)}~{slot_label(content, max_slot)}까지예요")
         if kind not in KINDS:
             raise ContentPrizeError(f"{where}: 상품 종류를 골라 주세요")
         amount = int(r.get("amount") or 0)

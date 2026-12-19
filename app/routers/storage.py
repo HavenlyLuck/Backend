@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.core.dependencies import get_current_user, get_current_admin
 from app.models.user import User
-from app.schemas.storage import StorageItemResponse, AdminShippingItemResponse, AdminShipRequest, TrackingResponse
+from app.schemas.storage import StorageItemResponse, AdminShippingItemResponse, AdminCompleteRequest, AdminShipRequest, TrackingResponse
 from app.crud import storage as storage_crud
 from app.crud import payment as payment_crud
 from app.services import tracker
@@ -128,6 +128,27 @@ def mark_items_shipped(
 
     storage_crud.mark_shipped(db, items, carrier[:30], tracking_number[:50])
     return storage_crud.get_admin_shipping_items(db, "shipped")
+
+
+# 배송완료 처리 (관리자) — 상품 게시 > 판매완료에서. 배송 신청을 안 했어도 '직접 전달'로 바로 배송 완료가 된다
+@router.post("/admin/complete")
+def complete_storage_items(
+    payload: AdminCompleteRequest,
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    ids = set(payload.storage_item_ids)
+    if not ids:
+        raise HTTPException(status_code=400, detail="배송완료 처리할 상품을 선택해주세요")
+    items = storage_crud.get_items_for_update(db, list(ids))
+    if len(items) != len(ids):
+        db.rollback()
+        raise HTTPException(status_code=404, detail="찾을 수 없는 상품이 포함되어 있습니다")
+    try:
+        done = storage_crud.complete_items(db, items)
+    except storage_crud.CompleteError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"completed": done}
 
 
 # 재고로 되돌리기 (관리자) — 보관 중(ready)인 응모 당첨 · 상점 구매 상품을 고객 보관함에서 빼고 등록 상품 재고로 돌린다.

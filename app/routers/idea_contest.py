@@ -141,7 +141,7 @@ def admin_week_entries(week_start: date, db: Session = Depends(get_db), admin: U
     return crud.list_week(db, week_start, include_hidden=True)
 
 
-# 시상 — 끝난 주에서 1등부터 차례로 고른 응모작에 등수를 매기고 쌀 응모권 지급 (1등 10장, 2등 7장, 3등 5장)
+# 시상 — 끝난 주에서 1등부터 차례로 고른 응모작에 등수를 매기고, 특별 예능상까지 등록된 상품을 지급
 @router.post("/admin/weeks/{week_start}/award", response_model=list[IdeaAdminEntryResponse])
 def admin_award(
     week_start: date,
@@ -150,7 +150,7 @@ def admin_award(
     admin: User = Depends(get_current_admin),
 ):
     try:
-        crud.award_week(db, week_start, payload.entry_ids, admin.user_id)
+        crud.award_week(db, week_start, payload.entry_ids, admin.user_id, payload.fun_entry_id)
     except crud.IdeaContestError as e:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(e))

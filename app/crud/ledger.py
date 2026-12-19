@@ -44,7 +44,7 @@ def _content_name(item: StorageItem) -> str:
 # 보관함 상품 요약 — 관리자 "재고로 되돌리기" 버튼용
 def _storage_ref(item: StorageItem, name: Optional[str]) -> dict:
     return {"storage_item_id": item.storage_item_id, "name": name or "(삭제된 상품)", "quantity": item.quantity,
-            "status": item.status}
+            "status": item.status, "delivered": item.delivered_at is not None}
 
 
 def _utc_range(start: date, end: date) -> tuple[datetime, datetime]:
@@ -133,6 +133,18 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
             .order_by(StorageItem.storage_item_id)
         ):
             items_by_payment[item.payment_id].append(_storage_ref(item, s.product_name if s else None))
+    # 쿠지 결제로 보관함에 들어간 당첨 상품 — 관리자 "배송완료 처리" 대상 (쿠지는 재고로 되돌리기는 안 된다)
+    kuji_pay_ids = [p.payment_id for p in payments if p.order_type == "kuji_draw"]
+    if kuji_pay_ids:
+        for item, prize, kuji in (
+            db.query(StorageItem, KujiPrize, KujiSet)
+            .outerjoin(KujiPrize, StorageItem.kuji_prize_id == KujiPrize.kuji_prize_id)
+            .outerjoin(KujiSet, StorageItem.kuji_set_id == KujiSet.kuji_set_id)
+            .filter(StorageItem.payment_id.in_(kuji_pay_ids), StorageItem.source == "kuji")
+            .order_by(StorageItem.storage_item_id)
+        ):
+            name = (f"{prize.grade}상 {prize.name}" if prize else f"라스트원상 {kuji.last_one_name}") if kuji else None
+            items_by_payment[item.payment_id].append(_storage_ref(item, name))
 
     kuji_prizes = _kuji_prizes_by_payment(db, [p for p in payments if p.order_type == "kuji_draw" and p.status not in REFUNDED_PAYMENT], kujis)
 
@@ -159,7 +171,8 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
             kuji = kujis.get(p.target_id)
             round_keys.add(("kuji", p.target_id))
             row.update(kind="kuji", round_id=f"kuji-{p.target_id}", title=kuji.title if kuji else p.order_name,
-                       status="refunded" if refunded else "confirmed", prizes=kuji_prizes.get(p.payment_id, []))
+                       status="refunded" if refunded else "confirmed", prizes=kuji_prizes.get(p.payment_id, []),
+                       storage_items=items_by_payment.get(p.payment_id, []))
         elif p.order_type == "store_purchase":
             s = stores.get(p.target_id)
             round_keys.add(("store", p.target_id))

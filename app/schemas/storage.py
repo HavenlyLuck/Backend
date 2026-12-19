@@ -42,6 +42,10 @@ class AdminShippingItemResponse(StorageItemResponse):
     address: Optional[AdminShippingAddress] = None
 
 
+class AdminCompleteRequest(BaseModel):
+    storage_item_ids: list[int]
+
+
 class AdminShipRequest(BaseModel):
     storage_item_ids: list[int]
     carrier: str
