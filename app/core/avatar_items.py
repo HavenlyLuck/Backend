@@ -22,7 +22,7 @@ AVATAR_ITEMS: dict[str, dict] = {
     "held-usagi-stick": {"name": "우사기 토벌봉", "price": 2000, "slot": "held"},
     # 아이디어 공모전 11월 5주차 수상작 (1등 네잎클로버 · 2등 도토리 · 3등 노을진 바다)
     "held-clover": {"name": "행운의 네잎클로버", "price": 2000, "slot": "held"},
-    "held-acorn": {"name": "토끼의 도토리", "price": 2000, "slot": "held"},
+    "held-acorn": {"name": "토끼 도토리", "price": 2000, "slot": "held"},
     "bg-night": {"name": "달빛 밤하늘", "price": 5000, "slot": "background"},
     "bg-stage": {"name": "스포트라이트 무대", "price": 5000, "slot": "background"},
     "bg-park": {"name": "햇살 공원", "price": 5000, "slot": "background"},
@@ -43,7 +43,8 @@ AVATAR_ITEMS: dict[str, dict] = {
     "hair-cone-head": {"name": "뾰족 원뿔 머리", "price": 3000, "slot": "hairItem"},
     "hair-monster": {"name": "초록 괴물 머리", "price": 3000, "slot": "hairItem"},
     "hair-alien": {"name": "외계인 머리", "price": 3000, "slot": "hairItem"},
-    "hair-lion-mane": {"name": "사자갈퀴 머리", "price": 3000, "slot": "hairItem"},
+    "hair-lion-mane": {"name": "열혈 불꽃 머리", "price": 3000, "slot": "hairItem"},
+    "hair-giyoung": {"name": "고무신 머리", "price": 3000, "slot": "hairItem"},
     # 오라 — 캐릭터 둘레에서 움직이는 빛 (그림은 프론트 lib/avatar/auras.ts)
     "aura-gold-halo": {"name": "금빛 후광", "price": 8000, "slot": "aura"},
     "aura-thunder": {"name": "정전기", "price": 8000, "slot": "aura"},
