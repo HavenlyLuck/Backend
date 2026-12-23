@@ -4,7 +4,7 @@
 
 응모 취소 · 상점 구매 취소는 응모/보관함 행을 지우므로, 카드 결제는 남아 있는 결제(payments)를 기준으로 센다.
   sales[].status — pending(아직 확정 전) / confirmed(확정) / refunded(취소·환불)
-  outflows[] — 실물이 나간 기록 (컨텐츠 실제 상품 당첨은 reason content_prize, 회차 없음). 상점 반품 · 보관 기한 전환 · 재고로 되돌리기(reclaim)는 quantity 음수,
+  outflows[] — 실물이 나간 기록 (컨텐츠 실제 상품 당첨은 reason content_prize, 회차 없음 — 컨텐츠 상품 줄만 user_id · nickname 포함). 상점 반품 · 보관 기한 전환 · 재고로 되돌리기(reclaim)는 quantity 음수,
               재고 조정(adjust)은 −조정 수량 (줄이면 출고 +, 늘리면 −)
   sales[].storage_items · rounds[].winner_storage_item — 그 판매로 보관함에 들어간 상품 (관리자 "재고로 되돌리기" 대상)
 DB 시각은 UTC라 한국 날짜 범위를 UTC로 바꿔서 거른다.
@@ -24,6 +24,7 @@ from app.models.point import PointTransaction
 from app.models.raffle import RaffleEntry, RaffleProduct
 from app.models.storage import StorageItem
 from app.models.store import StoreProduct
+from app.models.user import User
 from app.crud import finance as finance_crud
 from app.crud import inventory as inventory_crud
 from app.crud import store as store_crud
@@ -275,15 +276,16 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
 
     # ── 물건 나감 — 응모 당첨 · 쿠지 · 쌀포인트 상점 (보관함에 들어간 시각). 카드 상점은 위에서 결제로 셌다 ──
     items = (
-        db.query(StorageItem, RaffleProduct, StoreProduct, KujiSet, KujiPrize)
+        db.query(StorageItem, RaffleProduct, StoreProduct, KujiSet, KujiPrize, User.nickname)
         .outerjoin(RaffleProduct, StorageItem.raffle_product_id == RaffleProduct.raffle_product_id)
         .outerjoin(StoreProduct, StorageItem.store_product_id == StoreProduct.store_product_id)
         .outerjoin(KujiSet, StorageItem.kuji_set_id == KujiSet.kuji_set_id)
         .outerjoin(KujiPrize, StorageItem.kuji_prize_id == KujiPrize.kuji_prize_id)
+        .outerjoin(User, User.user_id == StorageItem.user_id)
         .filter(StorageItem.created_at >= lo, StorageItem.created_at < hi)
         .all()
     )
-    for item, raffle, store, kuji, prize in items:
+    for item, raffle, store, kuji, prize, nickname in items:
         base = {"at": item.created_at, "quantity": item.quantity}
         if item.source == "raffle" and raffle:
             round_keys.add(("raffle", raffle.raffle_product_id))
@@ -306,20 +308,23 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
         elif item.source in CONTENT_SOURCES and item.catalog_item_id:
             # 컨텐츠(번개 피하기 · 아이디어 공모전) 실제 상품 당첨 — 회차 없음
             outflows.append({**base, "round_id": None, "reason": "content_prize",
-                             "catalog_item_id": item.catalog_item_id, "item_name": _content_name(item)})
+                             "catalog_item_id": item.catalog_item_id, "item_name": _content_name(item),
+                             "user_id": item.user_id, "nickname": nickname})
     # 보관 기한이 지나 쌀포인트로 바뀐 상품 — 당첨·뽑기 때 나간 물건이 회사에 남으니 음수 (바뀐 시각 기준)
     converted = (
-        db.query(StorageItem, RaffleProduct, KujiSet, KujiPrize)
+        db.query(StorageItem, RaffleProduct, KujiSet, KujiPrize, User.nickname)
         .outerjoin(RaffleProduct, StorageItem.raffle_product_id == RaffleProduct.raffle_product_id)
         .outerjoin(KujiSet, StorageItem.kuji_set_id == KujiSet.kuji_set_id)
         .outerjoin(KujiPrize, StorageItem.kuji_prize_id == KujiPrize.kuji_prize_id)
+        .outerjoin(User, User.user_id == StorageItem.user_id)
         .filter(StorageItem.status == "converted", StorageItem.converted_at >= lo, StorageItem.converted_at < hi)
         .all()
     )
-    for item, raffle, kuji, prize in converted:
+    for item, raffle, kuji, prize, nickname in converted:
         if item.source in CONTENT_SOURCES and item.catalog_item_id:
             outflows.append({"at": item.converted_at, "round_id": None, "catalog_item_id": item.catalog_item_id,
-                             "item_name": _content_name(item), "quantity": -item.quantity, "reason": "storage_convert"})
+                             "item_name": _content_name(item), "quantity": -item.quantity, "reason": "storage_convert",
+                             "user_id": item.user_id, "nickname": nickname})
             continue
         if item.source == "raffle" and raffle:
             round_id = f"raffle-{raffle.raffle_product_id}"
@@ -341,16 +346,18 @@ def get_ledger(db: Session, start: date, end: date) -> dict:
 
     # 재고로 되돌린 상품 — 당첨 · 구매 때 나간 물건이 회사에 남으니 음수 (되돌린 시각 기준)
     reclaimed = (
-        db.query(StorageItem, RaffleProduct, StoreProduct)
+        db.query(StorageItem, RaffleProduct, StoreProduct, User.nickname)
         .outerjoin(RaffleProduct, StorageItem.raffle_product_id == RaffleProduct.raffle_product_id)
         .outerjoin(StoreProduct, StorageItem.store_product_id == StoreProduct.store_product_id)
+        .outerjoin(User, User.user_id == StorageItem.user_id)
         .filter(StorageItem.status == "reclaimed", StorageItem.reclaimed_at >= lo, StorageItem.reclaimed_at < hi)
         .all()
     )
-    for item, raffle, store in reclaimed:
+    for item, raffle, store, nickname in reclaimed:
         if item.source in CONTENT_SOURCES and item.catalog_item_id:
             outflows.append({"at": item.reclaimed_at, "round_id": None, "catalog_item_id": item.catalog_item_id,
-                             "item_name": _content_name(item), "quantity": -item.quantity, "reason": "reclaim"})
+                             "item_name": _content_name(item), "quantity": -item.quantity, "reason": "reclaim",
+                             "user_id": item.user_id, "nickname": nickname})
             continue
         if item.source == "raffle" and raffle:
             round_key = ("raffle", raffle.raffle_product_id)

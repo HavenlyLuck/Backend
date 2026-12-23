@@ -50,6 +50,8 @@ class LedgerOutflow(BaseModel):
     reason: Literal["raffle_win", "kuji_prize", "kuji_last_one", "store_sale", "ssal_shop", "storage_convert", "return", "reclaim", "adjust", "content_prize"]
     adjust_reason: Optional[Literal["damaged", "lost", "count", "giveaway", "other"]] = None   # reason=adjust만
     memo: Optional[str] = None                                                                 # reason=adjust만
+    user_id: Optional[int] = None    # 컨텐츠 상품 줄만 (content_prize · 그 상품의 storage_convert · reclaim): 받은 사람
+    nickname: Optional[str] = None
 
 
 class LedgerRoundItem(BaseModel):
