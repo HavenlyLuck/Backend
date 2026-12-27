@@ -22,6 +22,8 @@ KINDS = {
     "shipped": "SOLAPI_TEMPLATE_SHIPPED",
     "raffle_almost": "SOLAPI_TEMPLATE_RAFFLE_ALMOST",
     "content_won": "SOLAPI_TEMPLATE_CONTENT_WON",
+    "shipping_requested": "SOLAPI_TEMPLATE_SHIPPING_REQUESTED",
+    "storage_deadline": "SOLAPI_TEMPLATE_STORAGE_DEADLINE",
 }
 KIND_LABELS = {
     "raffle_entered": "응모 완료",
@@ -30,6 +32,8 @@ KIND_LABELS = {
     "shipped": "배송 출발",
     "raffle_almost": "응모 80% 달성",
     "content_won": "콘텐츠 당첨 안내",
+    "shipping_requested": "배송신청 접수",
+    "storage_deadline": "보관함 배송신청 기한 안내",
 }
 
 
@@ -61,6 +65,8 @@ def template_id(kind: str) -> Optional[str]:
 #   배송 출발: #{상품명} #{택배사} #{송장번호}
 #   응모 80% 달성: #{회차명} #{수량} #{판매수} #{전체수} #{판매율} #{마감일시}
 #   콘텐츠 당첨 안내: #{콘텐츠명} #{상품명}
+#   배송신청 접수: #{상품명} #{신청일시}
+#   보관함 배송신청 기한 안내: #{남은일수} #{상품명} #{기한일시}
 def build_variables(kind: str, data: dict) -> dict:
     if kind == "raffle_almost":
         return {
@@ -102,6 +108,17 @@ def build_variables(kind: str, data: dict) -> dict:
             "#{상품명}": data["product_name"],
             "#{택배사}": data["carrier"],
             "#{송장번호}": data["tracking_number"],
+        }
+    if kind == "shipping_requested":
+        return {
+            "#{상품명}": data["product_name"],
+            "#{신청일시}": data["requested_at"],
+        }
+    if kind == "storage_deadline":
+        return {
+            "#{남은일수}": str(data["days_left"]),
+            "#{상품명}": data["product_name"],
+            "#{기한일시}": data["deadline"],
         }
     raise ValueError(f"unknown alimtalk kind: {kind}")
 

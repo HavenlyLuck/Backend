@@ -101,6 +101,18 @@ def get_admin_shipping_items(
     return storage_crud.get_admin_shipping_items(db, status)
 
 
+# 관리자 배송완료 처리 전 확인 — 고른 보관함 상품의 받는 사람 · 배송지 · 택배사 · 송장 (GET /storage/admin/items?ids=1&ids=2)
+@router.get("/admin/items", response_model=list[AdminShippingItemResponse])
+def get_admin_items(
+    ids: list[int] = Query(...),
+    db: Session = Depends(get_db),
+    admin: User = Depends(get_current_admin),
+):
+    if len(ids) > 200:
+        raise HTTPException(status_code=400, detail="한 번에 200개까지 볼 수 있어요")
+    return storage_crud.get_admin_items_by_ids(db, list(set(ids)))
+
+
 # 관리자 발송 처리 — 같은 박스로 보낸 상품들에 택배사 · 송장번호를 넣고 발송 완료로 바꾼다.
 # 택배사가 "직접 전달"이면 송장번호 없이 받고, 알림톡 · 배송 조회 없이 바로 배송 완료(delivered_at = 지금)
 @router.post("/admin/ship", response_model=list[AdminShippingItemResponse])

@@ -39,8 +39,10 @@ class Settings(BaseSettings):
     SOLAPI_TEMPLATE_SHIPPED: Optional[str] = None           # 배송 출발
     SOLAPI_TEMPLATE_RAFFLE_ALMOST: Optional[str] = None     # 응모 80% 달성 — 응모권 80% 이상 판매
     SOLAPI_TEMPLATE_CONTENT_WON: Optional[str] = None       # 콘텐츠 당첨 안내 — 아바타 아이디어 공모전 등 컨텐츠 수상
+    SOLAPI_TEMPLATE_SHIPPING_REQUESTED: Optional[str] = None   # 배송신청 접수 — 배송비 결제로 배송 신청이 접수됨
+    SOLAPI_TEMPLATE_STORAGE_DEADLINE: Optional[str] = None     # 보관함 배송신청 기한 안내 — 보관 기한 7일 전
     # 오픈 이벤트 — 이 날짜(한국 시간, 그날 포함)까지 가입하면 쌀 응모권 1장을 준다. 비우면(빈 문자열) 이벤트 없음
-    SIGNUP_EVENT_END_DATE: Optional[str] = "2026-12-22"
+    SIGNUP_EVENT_END_DATE: Optional[str] = None   # 오픈 이벤트는 2026-12-26에 끝남
     # 구름 낚시 (app/crud/fishing.py) — 지금은 카드 1,000원(포트원)으로만 던진다. 쌀포인트 1,000P · 쌀 응모권 1장은 켜면 추가된다
     FISHING_CARD_PAY_ENABLED: bool = True
     FISHING_POINT_PAY_ENABLED: bool = False

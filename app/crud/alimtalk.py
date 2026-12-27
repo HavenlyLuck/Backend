@@ -148,6 +148,32 @@ def enqueue_shipped(db: Session, user_id: int, first_item_id: int, item_names: l
     })
 
 
+def _names(item_names: list[str]) -> str:
+    name = item_names[0] if item_names else "주문 상품"
+    return f"{name} 외 {len(item_names) - 1}건" if len(item_names) > 1 else name
+
+
+def _kst_text(at: datetime) -> str:
+    return at.replace(tzinfo=timezone.utc).astimezone(KST).strftime("%Y.%m.%d %H:%M")
+
+
+# 배송신청 접수 — 배송비 결제 1건(= 같이 신청한 상품 한 박스)마다 한 번
+def enqueue_shipping_requested(db: Session, user_id: int, payment_id: str, item_names: list[str], requested_at: datetime) -> None:
+    _enqueue(db, "shipping_requested", user_id, f"shipping_requested:{payment_id}", {
+        "product_name": _names(item_names),
+        "requested_at": _kst_text(requested_at),
+    })
+
+
+# 보관함 배송신청 기한 안내 — 회원 · 기한 날짜(한국)마다 한 번. deadline: 그중 가장 이른 기한(UTC)
+def enqueue_storage_deadline(db: Session, user_id: int, deadline_day: str, item_names: list[str], deadline: datetime, days_left: int) -> None:
+    _enqueue(db, "storage_deadline", user_id, f"storage_deadline:{user_id}:{deadline_day}", {
+        "product_name": _names(item_names),
+        "deadline": _kst_text(deadline),
+        "days_left": days_left,
+    })
+
+
 def _valid_phone(phone: Optional[str]) -> Optional[str]:
     digits = re.sub(r"\D", "", phone or "")
     return digits if re.fullmatch(r"01\d{8,9}", digits) else None

@@ -1,8 +1,8 @@
 import logging
-from sqlalchemy import or_
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 from datetime import datetime, timedelta, timezone
-from typing import Optional
+from typing import Callable, Optional
 
 from app.models.storage import StorageItem
 from app.models.raffle import RaffleProduct, RaffleEntry
@@ -204,11 +204,20 @@ def get_user_storage_items(db: Session, user_id: int) -> list[dict]:
 # 관리자 배송 관리 — 배송 신청(requested) / 발송 완료(shipped)된 상품 + 신청한 사람 · 배송지.
 # 배송지는 고객이 나중에 지웠어도(deleted_at) 신청 당시 주소로 보내야 하므로 그대로 붙인다
 def get_admin_shipping_items(db: Session, status: str) -> list[dict]:
+    return _admin_items(db, StorageItem.status == status)
+
+
+# 관리자 배송완료 처리 전 확인용 — 고른 보관함 상품의 받는 사람 · 배송지 · 송장 (상태 상관없이)
+def get_admin_items_by_ids(db: Session, storage_item_ids: list[int]) -> list[dict]:
+    return _admin_items(db, StorageItem.storage_item_id.in_(storage_item_ids))
+
+
+def _admin_items(db: Session, condition) -> list[dict]:
     rows = (
         _storage_query(db, User, ShippingAddress)
         .join(User, StorageItem.user_id == User.user_id)
         .outerjoin(ShippingAddress, StorageItem.address_id == ShippingAddress.address_id)
-        .filter(StorageItem.status == status)
+        .filter(condition)
         .order_by(StorageItem.requested_at.asc(), StorageItem.storage_item_id.asc())
         .all()
     )
@@ -315,6 +324,14 @@ def fulfill_shipping(db: Session, user_id: int, storage_item_ids: list[int], add
         item.requested_at = now
         item.shipping_payment_id = payment_id
     db.flush()
+    names = {
+        row[0].storage_item_id: _item_dict(*row)["product_name"]
+        for row in _storage_query(db).filter(StorageItem.storage_item_id.in_([i.storage_item_id for i in items]))
+    }
+    alimtalk_crud.enqueue_shipping_requested(
+        db, user_id, payment_id,
+        [names.get(i.storage_item_id) or "주문 상품" for i in sorted(items, key=lambda i: i.storage_item_id)], now,
+    )
     return items
 
 
@@ -471,6 +488,120 @@ def mark_delivered(db: Session, items: list[StorageItem]) -> None:
             changed = True
     if changed:
         db.commit()
+
+
+# 배송 자동 확인 — 서버 주기 작업(app/main.py)이 3시간마다 부른다. 회원이 배송 조회를 안 눌러도 도착하면 배송 완료가 되어 후기를 쓸 수 있다.
+#   1) 택배로 발송한 지 AUTO_DELIVER_DAYS일이 지났는데 아직 배송중이면 조회 없이 배송 완료 (송장 오류 · 조회 실패 · 조회 미지원 택배사 대비)
+#   2) 발송 후 TRACK_AFTER_HOURS시간이 지난 배송중 송장을 스마트택배로 조회해서, 배송완료면 그 송장의 상품을 모두 배송 완료
+#      (같은 박스 = 같은 송장은 한 번만, 한 번에 TRACK_MAX_PARCELS개까지 — 오래 기다린 송장부터)
+# 조회(외부 API) 중에는 DB 트랜잭션을 잡고 있지 않는다. 표시할 때 다시 잠그고 아직 미완료인 것만 바꾸므로 서버가 여러 개여도 안전하다.
+# 반환: {"auto": 기간 지나 완료한 상품 수, "checked": 조회한 송장 수, "delivered": 조회로 완료한 상품 수}
+AUTO_DELIVER_DAYS = 10
+TRACK_AFTER_HOURS = 12
+TRACK_MAX_PARCELS = 100
+
+
+def sync_deliveries(db: Session, track: Optional[Callable[[str, str], dict]]) -> dict:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    in_transit = (
+        StorageItem.status == "shipped",
+        StorageItem.delivered_at.is_(None),
+        StorageItem.carrier != DIRECT_HANDOFF,
+    )
+
+    # 1) 기간이 지난 것 — 바로 완료
+    overdue = (
+        db.query(StorageItem)
+        .filter(*in_transit, StorageItem.shipped_at <= now - timedelta(days=AUTO_DELIVER_DAYS))
+        .with_for_update()
+        .all()
+    )
+    for item in overdue:
+        item.delivered_at = now
+    db.commit()
+
+    # 2) 조회할 송장 — (택배사, 송장번호) 묶음, 오래된 발송부터. track이 없으면(배송 조회 키 없음) 1)만 한다
+    if track is None:
+        if overdue:
+            logging.info("delivery sync: auto=%d (tracking not configured)", len(overdue))
+        return {"auto": len(overdue), "checked": 0, "delivered": 0}
+    parcels = (
+        db.query(StorageItem.carrier, StorageItem.tracking_number, func.min(StorageItem.shipped_at))
+        .filter(*in_transit, StorageItem.tracking_number.isnot(None),
+                StorageItem.shipped_at <= now - timedelta(hours=TRACK_AFTER_HOURS))
+        .group_by(StorageItem.carrier, StorageItem.tracking_number)
+        .order_by(func.min(StorageItem.shipped_at))
+        .limit(TRACK_MAX_PARCELS)
+        .all()
+    )
+    db.rollback()   # 조회하는 동안 트랜잭션을 잡지 않는다
+
+    checked = delivered = 0
+    for carrier, tracking_number, _ in parcels:
+        try:
+            result = track(carrier, tracking_number)
+        except Exception as e:   # 송장 오류 · 미지원 택배사 · 일시 장애 — 다음 송장으로 (기간이 지나면 1)에서 완료된다)
+            logging.info("delivery sync skip %s %s: %s", carrier, tracking_number, e)
+            continue
+        checked += 1
+        if not result.get("complete"):
+            continue
+        items = (
+            db.query(StorageItem)
+            .filter(*in_transit, StorageItem.carrier == carrier, StorageItem.tracking_number == tracking_number)
+            .with_for_update()
+            .all()
+        )
+        for item in items:
+            item.delivered_at = now
+        delivered += len(items)
+        db.commit()
+
+    if overdue or delivered:
+        logging.info("delivery sync: auto=%d checked=%d delivered=%d", len(overdue), checked, delivered)
+    return {"auto": len(overdue), "checked": checked, "delivered": delivered}
+
+
+# 보관함 배송신청 기한 안내 알림톡 — 서버 주기 작업(app/main.py)이 1시간마다 부른다.
+# 배송 신청 전(ready)인 응모 당첨 · 쿠지 상품 중 기한(보관함에 들어온 지 STORAGE_KEEP_DAYS일)이 한국 날짜로 정확히
+# DEADLINE_NOTICE_DAYS일 뒤인 것을 회원별로 묶어 한 통. 알림 키가 "회원 · 기한 날짜"라 같은 상품으로 두 번 가지 않는다
+# (그날 서버가 내내 꺼져 있었으면 그 묶음은 건너뛴다). 한밤중에 가지 않게 한국 시간 DEADLINE_NOTICE_HOURS 사이에만.
+# 반환: 쌓은 알림 수 (이미 쌓인 묶음 포함)
+DEADLINE_NOTICE_DAYS = 7
+DEADLINE_NOTICE_HOURS = (10, 21)   # 10:00 ~ 20:59
+
+
+def notify_storage_deadlines(db: Session) -> int:
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    now_kst = now.replace(tzinfo=timezone.utc).astimezone(alimtalk_crud.KST)
+    if not (DEADLINE_NOTICE_HOURS[0] <= now_kst.hour < DEADLINE_NOTICE_HOURS[1]):
+        return 0
+    target_day = now_kst.date() + timedelta(days=DEADLINE_NOTICE_DAYS)
+    # 기한 = created_at + 30일. 기한의 한국 날짜가 target_day인 것 → created_at(UTC)이 그 범위 안
+    day_start_utc = datetime.combine(target_day, datetime.min.time()) - timedelta(hours=9)
+    lo = day_start_utc - timedelta(days=STORAGE_KEEP_DAYS)
+    hi = lo + timedelta(days=1)
+    rows = (
+        _storage_query(db)
+        .filter(
+            StorageItem.status == "ready",
+            StorageItem.source.in_(["raffle", "kuji"]),
+            StorageItem.created_at >= lo,
+            StorageItem.created_at < hi,
+        )
+        .order_by(StorageItem.created_at, StorageItem.storage_item_id)
+        .all()
+    )
+    by_user: dict[int, list[tuple[StorageItem, str]]] = {}
+    for row in rows:
+        by_user.setdefault(row[0].user_id, []).append((row[0], _item_dict(*row)["product_name"] or "보관 상품"))
+    for user_id, items in by_user.items():
+        alimtalk_crud.enqueue_storage_deadline(
+            db, user_id, target_day.isoformat(), [name for _, name in items],
+            items[0][0].created_at + timedelta(days=STORAGE_KEEP_DAYS), DEADLINE_NOTICE_DAYS,
+        )
+    db.commit()
+    return len(by_user)
 
 
 # 보관 기한이 지난 응모 당첨·쿠지 상품을 쌀 응모권으로 바꾼다 — 서버 주기 작업(app/main.py)이 1시간마다 부른다.
