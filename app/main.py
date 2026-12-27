@@ -12,6 +12,8 @@ from app.crud import withdrawal as withdrawal_crud
 from app.crud import alimtalk as alimtalk_crud
 from app.crud import storage as storage_crud
 from app.core.throttle import purge_expired_throttles
+from app.core.config import settings
+from app.services import tracker
 from app.routers import user, admin, raffle, point, store, storage, address, avatar_item, notice, kuji, payment, inventory, finance, review, inquiry, referral, wishlist, idea_contest, attendance, lightning, content_prize, fishing
 
 SETTLE_INTERVAL_SECONDS = 5
@@ -21,6 +23,8 @@ PAYMENT_SETTLE_EVERY = 6   # SETTLE_INTERVAL_SECONDS × 6 = 30초마다
 ALIMTALK_SEND_EVERY = 2    # SETTLE_INTERVAL_SECONDS × 2 = 10초마다
 # 탈퇴 회원의 보존 기간 지난 정보 파기 — 하루 단위 기한이라 1시간마다면 충분하다
 PRIVACY_PURGE_EVERY = 720  # SETTLE_INTERVAL_SECONDS × 720 = 1시간마다
+# 배송 자동 확인 — 스마트택배 조회 횟수를 아끼려고 3시간마다 (서버가 켜질 때 한 번 바로 돈다)
+DELIVERY_SYNC_EVERY = 2160  # SETTLE_INTERVAL_SECONDS × 2160 = 3시간마다
 
 
 def settle_raffles_once():
@@ -73,6 +77,24 @@ def convert_storage_once():
         db.close()
 
 
+# 보관 기한 7일 전 배송신청 기한 안내 알림톡을 쌓는다 (app/crud/storage.py)
+def notify_storage_deadlines_once():
+    db = SessionLocal()
+    try:
+        storage_crud.notify_storage_deadlines(db)
+    finally:
+        db.close()
+
+
+# 배송중인 택배를 스마트택배로 조회해 도착하면 배송 완료, 발송 10일 지나면 자동 완료 (app/crud/storage.py)
+def sync_deliveries_once():
+    db = SessionLocal()
+    try:
+        storage_crud.sync_deliveries(db, tracker.track if settings.SWEETTRACKER_API_KEY else None)
+    finally:
+        db.close()
+
+
 # 다 지난 로그인 시도 카운터 정리 (app/core/throttle.py)
 def purge_throttles_once():
     db = SessionLocal()
@@ -119,6 +141,15 @@ async def settle_loop():
                 await asyncio.to_thread(convert_storage_once)
             except Exception:
                 logging.exception("storage convert failed")
+            try:
+                await asyncio.to_thread(notify_storage_deadlines_once)
+            except Exception:
+                logging.exception("storage deadline notice failed")
+        if tick % DELIVERY_SYNC_EVERY == 0:
+            try:
+                await asyncio.to_thread(sync_deliveries_once)
+            except Exception:
+                logging.exception("delivery sync failed")
         tick += 1
         await asyncio.sleep(SETTLE_INTERVAL_SECONDS)
 
