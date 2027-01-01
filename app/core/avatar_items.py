@@ -27,6 +27,10 @@ AVATAR_ITEMS: dict[str, dict] = {
     "bg-stage": {"name": "스포트라이트 무대", "price": 5000, "slot": "background"},
     "bg-park": {"name": "햇살 공원", "price": 5000, "slot": "background"},
     "bg-sunset-sea": {"name": "노을진 바다", "price": 5000, "slot": "background"},
+    # 아이디어 공모전 4회차 수상작 (1등 통통 눈사람 세트 · 2등 눈 오는 크리스마스 · 3등 양말 걸린 벽난로)
+    "set-snowman": {"name": "통통 눈사람 세트", "price": 5000, "slot": "set"},
+    "bg-xmas-snow": {"name": "눈 오는 크리스마스", "price": 5000, "slot": "background"},
+    "bg-fireplace": {"name": "양말 걸린 벽난로", "price": 5000, "slot": "background"},
     "top-neko-hoodie": {"name": "네코 후드티", "price": 2000, "slot": "top"},
     "top-aurora-jumper": {"name": "별하늘 오로라 점퍼", "price": 2000, "slot": "top"},
     "top-dracula-cape": {"name": "드라큘라 케이프", "price": 2000, "slot": "top"},
